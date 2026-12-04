@@ -97,5 +97,5 @@ loandesk = [
 ]
 
 [framework]
-version = "0.2.5"
-blueprint_version = "0.2.5"
+version = "0.3.0"
+blueprint_version = "0.3.0"

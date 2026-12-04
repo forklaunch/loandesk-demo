@@ -36,7 +36,8 @@ while IFS= read -r value; do
     printf '%s\n' "$all_logs" | grep -F -i -m 3 -- "$value" | cut -c1-240
     leaked=1
   fi
-done <<'VALUES'
+done <<VALUES
+$(docker compose exec -T loans-service cat /run/demo-secrets/demo_password)
 Whitfield
 Sofia Ortega
 Kowalski
@@ -69,7 +70,6 @@ zebracorn
 canning line
 Covered by cash flow
 cedar-ridge-financial-statement.pdf
-loandesk-demo-2026
 wrong-password-123
 X-Amz-Signature
 E2E Tester

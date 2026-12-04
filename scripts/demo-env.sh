@@ -20,6 +20,10 @@ if [ -s $s/encryption_previous_keys_json ]; then
 elif [ -s $s/encryption_key_id ]; then
   unset ENCRYPTION_PREVIOUS_KEYS_JSON
 fi
+# The seeded demo logins' password, unless one was given (DEMO_PASSWORD).
+if [ -z "${DEMO_PASSWORD:-}" ] && [ -s $s/demo_password ]; then
+  export DEMO_PASSWORD="$(cat $s/demo_password)"
+fi
 export S3_ACCESS_KEY_ID="$(cat $s/s3_access_key)"
 export S3_SECRET_ACCESS_KEY="$(cat $s/s3_secret_key)"
 export DATABASE_URL="postgresql://loandesk_app:$(cat $s/db_app_password)@$db"

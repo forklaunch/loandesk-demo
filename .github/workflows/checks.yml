@@ -61,10 +61,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo install cargo-audit --locked --version 0.22.2
       # Cargo.lock also lists crates that no LoanDesk binary contains (sqlx
-      # locks its optional SQLite backend whether or not it is enabled). The
-      # one advisory against such a crate is excepted in .cargo/audit.toml;
-      # this step is what makes that exception safe, so it runs first. See
-      # docs/controls.md, "Dependencies with known vulnerabilities".
+      # locks its optional SQLite backend whether or not it is enabled). This
+      # step keeps it that way. See docs/controls.md, "Dependencies with known
+      # vulnerabilities".
       - name: Crates behind optional, disabled features are not in the build
         run: |
           if cargo tree --workspace --locked --target all -e all -i libsqlite3-sys 2>/dev/null | grep -q .; then

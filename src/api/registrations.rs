@@ -16,7 +16,8 @@ use crate::{
 use forklaunch_core::telemetry::OpenTelemetryCollector;
 use std::sync::Arc;
 
-/// The three request limits (`api::rate_limit`), shared by every request this instance serves.
+/// The three request limits (`api::rate_limit`). Each is a name and a rate;
+/// the buckets themselves are in the database, shared by every instance.
 pub struct RateLimits {
     pub login: RateLimiter,
     pub requests: RateLimiter,
@@ -65,11 +66,11 @@ pub async fn register(config: ServiceConfig) -> Result<AppState> {
         ),
         users: UsersService::new(db.clone(), settings.clone()),
         limits: Arc::new(RateLimits {
-            login: RateLimiter::new(settings.rate_limit_login_per_minute),
-            requests: RateLimiter::new(settings.rate_limit_requests_per_minute),
-            expensive: RateLimiter::new(settings.rate_limit_expensive_per_minute),
+            login: RateLimiter::new("login", settings.rate_limit_login_per_minute),
+            requests: RateLimiter::new("requests", settings.rate_limit_requests_per_minute),
+            expensive: RateLimiter::new("expensive", settings.rate_limit_expensive_per_minute),
         }),
-        browser_errors: BrowserErrors::new(),
+        browser_errors: BrowserErrors::new(db.clone()),
         applications,
         telemetry,
         queue,

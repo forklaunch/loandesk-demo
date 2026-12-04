@@ -133,19 +133,25 @@ pub async fn layer(State(state): State<AppState>, request: Request, next: Next) 
     let has_header =
         request.headers().get("x-requested-with").is_some_and(|value| value == "loandesk");
     // Sign-in is the one public route that does real work (a password hash):
-    // it is limited per client address here, before the body is read.
-    let login_refused = method == Method::POST
-        && request.uri().path() == LOGIN_PATH
-        && !state.limits.login.allow(&rate_limit::client_address(
+    // it is limited per client address here, before the body is read. The
+    // bucket is in the database, shared by every instance.
+    let login_limit = if method == Method::POST && request.uri().path() == LOGIN_PATH {
+        let caller = rate_limit::client_address(
             request.headers().get("x-forwarded-for").and_then(|value| value.to_str().ok()),
-        ));
+        );
+        Some(state.limits.login.allow(&state.db, &caller).instrument(span.clone()).await)
+    } else {
+        None
+    };
     // The front end is public and static. It is answered here, outside the
     // framework's API boundary, whose origin check refuses a browser arriving
     // from a link on another site.
     let page = web::serves(&method, request.uri().path(), &state.config.docs_path);
     let mut response = if page {
         web::respond(request.uri().path())
-    } else if login_refused {
+    } else if let Some(Err(error)) = login_limit {
+        error.into_endpoint().into_response()
+    } else if let Some(Ok(false)) = login_limit {
         tracing::warn!(
             parent: &span,
             event = "rate_limited",

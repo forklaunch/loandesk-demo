@@ -73,15 +73,19 @@ pub async fn run(state: &AppState) -> Result<()> {
     let mut ids = Vec::new();
     for (email, name, role) in users {
         let id = Uuid::new_v4();
-        sqlx::query("INSERT INTO users (id, email, full_name, role, password_hash) VALUES ($1, $2, $3, $4, $5)")
-            .bind(id)
-            .bind(email)
-            .bind(name)
-            .bind(role)
-            .bind(&hash)
-            .execute(&mut *tx)
-            .await
-            .map_err(storage("seed user"))?;
+        sqlx::query(
+            "INSERT INTO users (id, email, full_name, role, password_hash, tenant_id)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(id)
+        .bind(email)
+        .bind(name)
+        .bind(role)
+        .bind(&hash)
+        .bind(db.tenant().to_string())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage("seed user"))?;
         ids.push(id);
     }
     let rms = [ids[1], ids[2]];
@@ -214,9 +218,9 @@ pub async fn run(state: &AppState) -> Result<()> {
         sqlx::query(
             "INSERT INTO applications (id, reference, legal_name, ein, address, industry,
                                        requested_amount, purpose_ciphertext, search_tokens,
-                                       created_by, created_at)
+                                       created_by, created_at, tenant_id)
              VALUES ($1, 'LD-' || nextval('application_ref_seq'), $2, $3, $4, $5, $6, $7, $8, $9,
-                     now() - make_interval(days => $10))",
+                     now() - make_interval(days => $10), $11)",
         )
         .bind(id)
         .bind(app.legal_name)
@@ -228,6 +232,7 @@ pub async fn run(state: &AppState) -> Result<()> {
         .bind(&tokens)
         .bind(rm)
         .bind(app.days_ago)
+        .bind(db.tenant().to_string())
         .execute(&mut *tx)
         .await
         .map_err(storage("seed application"))?;
@@ -236,8 +241,8 @@ pub async fn run(state: &AppState) -> Result<()> {
             let owner_id = Uuid::new_v4();
             sqlx::query(
                 "INSERT INTO owners (id, application_id, full_name_ciphertext, ssn_ciphertext,
-                                     date_of_birth_ciphertext, ownership_percent)
-                 VALUES ($1, $2, $3, $4, $5, $6)",
+                                     date_of_birth_ciphertext, ownership_percent, tenant_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(owner_id)
             .bind(id)
@@ -248,6 +253,7 @@ pub async fn run(state: &AppState) -> Result<()> {
                     .ciphertext(),
             )
             .bind(percent)
+            .bind(db.tenant().to_string())
             .execute(&mut *tx)
             .await
             .map_err(storage("seed owner"))?;
@@ -277,8 +283,10 @@ pub async fn run(state: &AppState) -> Result<()> {
             state.store.put(&key, bytes).await?;
             sqlx::query(
                 "INSERT INTO documents (id, application_id, doc_type, filename_ciphertext, size_bytes,
-                                        storage_key, uploaded_by, uploaded_at, status, request_id)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, now() - make_interval(days => $8), 'pending', 'seed')",
+                                        storage_key, uploaded_by, uploaded_at, status, request_id,
+                                        tenant_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, now() - make_interval(days => $8), 'pending', 'seed',
+                         $9)",
             )
             .bind(doc_id)
             .bind(id)
@@ -288,6 +296,7 @@ pub async fn run(state: &AppState) -> Result<()> {
             .bind(&key)
             .bind(rm)
             .bind(app.days_ago)
+            .bind(db.tenant().to_string())
             .execute(&mut *tx)
             .await
             .map_err(storage("seed document"))?;

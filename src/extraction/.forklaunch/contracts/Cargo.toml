@@ -11,8 +11,8 @@ license.workspace = true
 [lib]
 path = "lib.rs"
 [dependencies]
-forklaunch-core = { version = "=0.2.5", features = ["typed-schema"] }
-forklaunch-worker-interface = { version = "=0.2.5", features = ["schema"] }
+forklaunch-core = { version = "=0.3.0", features = ["typed-schema"] }
+forklaunch-worker-interface = { version = "=0.3.0", features = ["schema"] }
 serde = { version = "1", features = ["derive"] }
 schemars = { version = "1", features = ["uuid1"] }
 uuid = { version = "1", features = ["serde"] }

@@ -3,11 +3,10 @@
 #   docker compose up --build        then open http://127.0.0.1:41080
 #
 # This file is for running LoanDesk on one machine. It contains no secrets:
-# database passwords, the field-encryption key and the storage keys are
-# generated on first start by scripts/demo-secrets.sh and kept in the
-# `demo-secrets` volume. The only fixed credential is the demo sign-in password
-# (DEMO_PASSWORD, documented in the README); demo seeding and generated secrets
-# are both refused when APP_ENV=production.
+# database passwords, the field-encryption key, the storage keys and the demo
+# sign-in password are generated on first start by scripts/demo-secrets.sh and
+# kept in the `demo-secrets` volume. Demo seeding and generated secrets are
+# both refused when APP_ENV=production.
 #
 # Only the web UI is published, and only on 127.0.0.1. The API, PostgreSQL and
 # the object store are reachable only inside the Compose network.
@@ -194,7 +193,8 @@ services:
       # LOCAL DEMO ONLY: fictional users and applications on an empty database.
       # Refused when APP_ENV=production.
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
-      DEMO_PASSWORD: ${DEMO_PASSWORD:-loandesk-demo-2026}
+      # Empty: the password generated in the demo-secrets volume (README).
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       # Requests per minute: sign-in per client address, everything per user,
       # and the expensive operations per user (src/api/api/rate_limit.rs).
       RATE_LIMIT_LOGIN_PER_MINUTE: ${RATE_LIMIT_LOGIN_PER_MINUTE:-60}

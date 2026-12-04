@@ -53,6 +53,7 @@ pub struct Members {
     pub filename: ProtectedMember,
     pub mfa_secret: ProtectedMember,
     search_token: ProtectedMember,
+    rate_limit_caller: ProtectedMember,
 }
 impl Members {
     fn resolve() -> FrameworkResult<Self> {
@@ -72,6 +73,13 @@ impl Members {
                 ComplianceLevel::Pii,
             )?
             .with_equality_index(IndexNormalization::TrimLowercase),
+            rate_limit_caller: ProtectedMember::new(
+                "RateLimitBucket",
+                "caller",
+                "rate-limit-caller-v1",
+                ComplianceLevel::Pii,
+            )?
+            .with_equality_index(IndexNormalization::Exact),
         })
     }
 }
@@ -176,6 +184,10 @@ impl Vault {
 
     pub fn active_key_id(&self) -> &str {
         &self.active_key_id
+    }
+
+    pub fn tenant(&self) -> Uuid {
+        self.tenant
     }
 
     /// Whether a stored value is already sealed under the active key.
@@ -299,6 +311,20 @@ impl Vault {
 
     fn token(&self, word: &str) -> Result<String> {
         Ok(self.tokens(word)?.swap_remove(0))
+    }
+
+    /// The key a rate-limit bucket is stored under for one caller (a user id
+    /// or a client address): a keyed HMAC under the active key, so the table
+    /// never holds an address and a row cannot be traced back without the key.
+    pub fn rate_limit_caller(&self, caller: &str) -> Result<String> {
+        self.members
+            .rate_limit_caller
+            .query(&self.key, self.tenant, ProtectedQuery::Equal(caller))
+            .map_err(storage("derive rate-limit key"))?
+            .values()
+            .first()
+            .cloned()
+            .ok_or_else(|| unavailable("derive rate-limit key"))
     }
 
     /// Keyed tokens stored beside encrypted text so it stays searchable by
@@ -460,13 +486,15 @@ impl Db {
         detail: Option<&str>,
     ) -> Result<()> {
         sqlx::query(
-            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id) VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(user)
         .bind(action)
         .bind(entity)
         .bind(detail)
         .bind(transport::request_id())
+        .bind(self.tenant().to_string())
         .execute(&mut **tx)
         .await
         .map_err(storage("write audit entry"))?;
@@ -495,21 +523,22 @@ impl Disclosures {
     pub fn new() -> Self {
         Self::default()
     }
-    pub async fn persist(self, tx: &mut Tx<'_>, actor: Uuid) -> Result<()> {
+    pub async fn persist(self, tx: &mut Tx<'_>, tenant: Uuid, actor: Uuid) -> Result<()> {
         let events = std::mem::take(&mut *self.events.lock().expect("disclosure lock"));
         if events.is_empty() {
             return Ok(());
         }
         let (resources, fields): (Vec<Uuid>, Vec<String>) = events.into_iter().unzip();
         sqlx::query(
-            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id)
-             SELECT $1, 'protected_field_read', resource, field, $4
+            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+             SELECT $1, 'protected_field_read', resource, field, $4, $5
              FROM unnest($2::uuid[], $3::text[]) AS read(resource, field)",
         )
         .bind(actor)
         .bind(resources)
         .bind(fields)
         .bind(transport::request_id())
+        .bind(tenant.to_string())
         .execute(&mut **tx)
         .await
         .map_err(storage("write disclosure audit"))?;

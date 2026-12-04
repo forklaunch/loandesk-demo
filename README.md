@@ -29,9 +29,15 @@ services and takes several minutes.
 
 ## Demo logins
 
-Created on first start, when the database is empty. Password for all of them:
-`loandesk-demo-2026` (the Compose default for `DEMO_PASSWORD`; local demo only,
-seeding is refused when `APP_ENV=production`).
+Created on first start, when the database is empty. They share one password,
+generated on first start like the other local secrets. Print it with:
+
+```sh
+docker compose exec loans-service cat /run/demo-secrets/demo_password
+```
+
+To choose it yourself, start with `DEMO_PASSWORD=...` set (12 characters or more). Local demo
+only: seeding is refused when `APP_ENV=production`.
 
 | Email                        | Name         | Role                 |
 | ---------------------------- | ------------ | -------------------- |

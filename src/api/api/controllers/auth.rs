@@ -2,7 +2,8 @@
 use crate::{
     api::policy::CurrentUser,
     domain::schemas::auth::{
-        ChangePassword, LoginRequest, MfaCode, MfaEnrolment, Ok as OkBody, SessionUser,
+        AccountExport, ChangePassword, LoginRequest, MfaCode, MfaEnrolment, Ok as OkBody,
+        SessionUser,
     },
     error::AppError,
     registrations::AppState,
@@ -29,6 +30,13 @@ pub async fn me(
 ) -> Result<SessionUser, EndpointError> {
     Ok(user.to_session_user())
 }
+pub async fn export_my_data(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    (): (),
+) -> Result<AccountExport, EndpointError> {
+    state.auth.export_own_data(&user).await.map_err(AppError::into_endpoint)
+}
 pub async fn mfa_enrol(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -54,7 +62,8 @@ pub async fn change_password(
 #[forklaunch_core::contract::api]
 pub mod contract {
     use crate::domain::schemas::auth::{
-        ChangePassword as ChangePasswordBody, LoginRequest, MfaCode, MfaEnrolment, Ok, SessionUser,
+        AccountExport, ChangePassword as ChangePasswordBody, LoginRequest, MfaCode, MfaEnrolment,
+        Ok, SessionUser,
     };
     use forklaunch_core::contract::{
         HttpMethod,
@@ -87,6 +96,17 @@ pub mod contract {
     pub fn me() -> Endpoint<NoBody, JsonBody<SessionUser>> {
         Endpoint::new("Current User", "The signed-in user", HttpMethod::Get, "/api/auth/me", 200)
             .expect("valid me endpoint")
+    }
+    #[access(Authenticated)]
+    pub fn export_my_data() -> Endpoint<NoBody, JsonBody<AccountExport>> {
+        Endpoint::new(
+            "Export My Data",
+            "Everything held about the signed-in user, as JSON; the export is audited",
+            HttpMethod::Get,
+            "/api/auth/me/export",
+            200,
+        )
+        .expect("valid export my data endpoint")
     }
     #[access(Authenticated)]
     pub fn mfa_enrol() -> Endpoint<NoBody, JsonBody<MfaEnrolment>> {

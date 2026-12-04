@@ -6,14 +6,13 @@
 //!
 //! A report is input from a browser, so nothing in it is trusted: every field
 //! is reduced to a fixed vocabulary or a narrow character set before it is
-//! logged, and at most `MAX_PER_MINUTE` reports are logged per instance.
+//! logged, and at most `MAX_PER_MINUTE` reports a minute are logged for the
+//! whole deployment. That allowance is a bucket in the shared rate-limit table
+//! (`api::rate_limit`), so it holds however many API instances there are.
 use crate::{
-    api::{policy::CurrentUser, transport},
+    api::{policy::CurrentUser, rate_limit::RateLimiter, transport},
     domain::schemas::browser_errors::BrowserErrorReport,
-};
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    persistence::Db,
 };
 
 const KINDS: [&str; 3] = ["error", "unhandledrejection", "render"];
@@ -107,67 +106,50 @@ pub fn sanitize(report: &BrowserErrorReport) -> Option<Sanitized> {
     })
 }
 
-/// At most `limit` events per minute; the rest are counted, not logged.
-struct Throttle {
-    limit: u32,
-    window: Mutex<(Instant, u32)>,
-}
-impl Throttle {
-    fn admit(&self, now: Instant) -> bool {
-        let mut window = self.window.lock().expect("throttle lock");
-        if now.duration_since(window.0) >= Duration::from_secs(60) {
-            *window = (now, 0);
-        }
-        window.1 += 1;
-        window.1 <= self.limit
-    }
-}
+/// Every report shares one allowance, whoever sends it.
+const ALL_REPORTERS: &str = "all";
 
 #[derive(Clone)]
 pub struct BrowserErrors {
-    throttle: Arc<Throttle>,
-}
-
-impl Default for BrowserErrors {
-    fn default() -> Self {
-        Self::new()
-    }
+    db: Db,
+    limit: RateLimiter,
 }
 
 impl BrowserErrors {
-    pub fn new() -> Self {
-        Self {
-            throttle: Arc::new(Throttle {
-                limit: MAX_PER_MINUTE,
-                window: Mutex::new((Instant::now(), 0)),
-            }),
-        }
+    pub fn new(db: Db) -> Self {
+        Self { db, limit: RateLimiter::new("browser_errors", MAX_PER_MINUTE) }
     }
 
     /// Returns whether the report was recorded. Malformed and excess reports
-    /// are dropped; the caller is told nothing either way.
-    pub fn record(&self, user: &CurrentUser, report: &BrowserErrorReport) -> bool {
+    /// are dropped; the caller is told nothing either way. A report that
+    /// cannot be counted because the database is down is dropped too (the
+    /// failed call is logged as a dependency error).
+    pub async fn record(&self, user: &CurrentUser, report: &BrowserErrorReport) -> bool {
         let Some(sanitized) = sanitize(report) else {
             return false;
         };
-        if !self.throttle.admit(Instant::now()) {
+        if !self.limit.allow(&self.db, ALL_REPORTERS).await.unwrap_or(false) {
             return false;
         }
-        tracing::warn!(
-            event = "browser_error",
-            kind = sanitized.kind,
-            class = %sanitized.class,
-            screen = %sanitized.screen,
-            release = %sanitized.release,
-            frames = sanitized.frames.len(),
-            stack = %sanitized.frames.join(" | "),
-            user_id = %user.id,
-            role = %user.role,
-            request_id = %transport::request_id(),
-            "the front end reported an error"
-        );
+        log(user, &sanitized);
         true
     }
+}
+
+fn log(user: &CurrentUser, sanitized: &Sanitized) {
+    tracing::warn!(
+        event = "browser_error",
+        kind = sanitized.kind,
+        class = %sanitized.class,
+        screen = %sanitized.screen,
+        release = %sanitized.release,
+        frames = sanitized.frames.len(),
+        stack = %sanitized.frames.join(" | "),
+        user_id = %user.id,
+        role = %user.role,
+        request_id = %transport::request_id(),
+        "the front end reported an error"
+    );
 }
 
 #[cfg(test)]
@@ -224,7 +206,7 @@ mod tests {
     fn a_report_is_logged_without_the_message_or_anything_a_user_typed() {
         let reporter = user();
         let logs = test_logs::capture(|| {
-            assert!(BrowserErrors::new().record(&reporter, &report()));
+            log(&reporter, &sanitize(&report()).expect("a valid report"));
         });
         assert!(logs.contains("browser_error") && logs.contains("TypeError"), "{logs}");
         assert!(logs.contains(&reporter.id.to_string()), "{logs}");
@@ -240,15 +222,5 @@ mod tests {
         ] {
             assert!(!logs.contains(value), "`{value}` was written to the log: {logs}");
         }
-    }
-
-    #[test]
-    fn reports_beyond_the_limit_are_dropped() {
-        let throttle = Throttle { limit: 2, window: Mutex::new((Instant::now(), 0)) };
-        let now = Instant::now();
-        assert!(throttle.admit(now));
-        assert!(throttle.admit(now));
-        assert!(!throttle.admit(now));
-        assert!(throttle.admit(now + Duration::from_secs(61)));
     }
 }

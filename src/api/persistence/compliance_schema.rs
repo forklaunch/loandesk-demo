@@ -13,6 +13,9 @@ mod document;
 #[path = "entities/owner.rs"]
 mod owner;
 #[allow(dead_code)]
+#[path = "entities/rate_limit.rs"]
+mod rate_limit;
+#[allow(dead_code)]
 #[path = "entities/user.rs"]
 mod user;
 pub use application::StoredApplication;
@@ -20,6 +23,7 @@ pub use audit::StoredAuditEntry;
 pub use document::StoredDocument;
 use forklaunch_core::persistence::compliance::ComplianceEntity;
 pub use owner::StoredOwner;
+pub use rate_limit::StoredRateLimitBucket;
 pub use user::{StoredSession, StoredUser, StoredUserMfa};
 
 pub fn declarations() -> Vec<ComplianceEntity> {
@@ -31,5 +35,6 @@ pub fn declarations() -> Vec<ComplianceEntity> {
         ComplianceEntity::of::<StoredUserMfa>("user_mfa", "postgres-table"),
         ComplianceEntity::of::<StoredSession>("sessions", "postgres-table"),
         ComplianceEntity::of::<StoredAuditEntry>("audit_log", "postgres-table"),
+        ComplianceEntity::of::<StoredRateLimitBucket>("rate_limit_buckets", "postgres-table"),
     ]
 }
