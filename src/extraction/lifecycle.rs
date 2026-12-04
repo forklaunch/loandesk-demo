@@ -321,21 +321,28 @@ impl Lifecycle {
         if ids.is_empty() {
             return Ok((0, 0, 0));
         }
-        let documents = sqlx::query(
-            "SELECT application_id, storage_key FROM documents WHERE application_id = ANY($1)",
+        // The files to delete, and each application's document count from the
+        // database (GROUP BY), for the audit entries.
+        let files: Vec<String> =
+            sqlx::query_scalar("SELECT storage_key FROM documents WHERE application_id = ANY($1)")
+                .bind(&ids)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(failed("select documents of expired applications"))?;
+        let counts: std::collections::HashMap<Uuid, i64> = sqlx::query_as(
+            "SELECT application_id, count(*) FROM documents
+              WHERE application_id = ANY($1) GROUP BY application_id",
         )
         .bind(&ids)
         .fetch_all(&mut *tx)
         .await
-        .map_err(failed("select documents of expired applications"))?;
-        let files: Vec<String> = documents.iter().map(|row| row.get("storage_key")).collect();
+        .map_err(failed("count documents of expired applications"))?
+        .into_iter()
+        .collect();
         let details: Vec<String> = ids
             .iter()
             .map(|id| {
-                let count = documents
-                    .iter()
-                    .filter(|row| row.get::<Uuid, _>("application_id") == *id)
-                    .count();
+                let count = counts.get(id).copied().unwrap_or(0);
                 format!("retention={} days={days} documents={count}", kind.rule())
             })
             .collect();
@@ -361,7 +368,7 @@ impl Lifecycle {
         .await
         .map_err(failed("write purge audit entries"))?;
         tx.commit().await.map_err(failed("commit purge"))?;
-        Ok((purged, documents.len() as u64, files_deleted))
+        Ok((purged, files.len() as u64, files_deleted))
     }
 
     async fn purge(&self, kind: Expired, days: i32, totals: &mut Report) -> Result<(), StepFailed> {
@@ -434,32 +441,55 @@ impl Lifecycle {
     }
 
     async fn remove_expired_sessions(&self, totals: &mut Report) -> Result<(), StepFailed> {
-        let mut tx = begin_tenant_transaction(&self.pool, &self.tenant)
-            .await
-            .map_err(failed("begin session clean-up"))?;
-        totals.sessions_removed = sqlx::query("DELETE FROM sessions WHERE expires_at < now()")
+        // Bounded batches, each committed on its own, so a large backlog never
+        // holds one long transaction or lock.
+        for _ in 0..MAX_BATCHES {
+            let mut tx = begin_tenant_transaction(&self.pool, &self.tenant)
+                .await
+                .map_err(failed("begin session clean-up"))?;
+            let removed = sqlx::query(
+                "DELETE FROM sessions WHERE token_hash IN (
+                     SELECT token_hash FROM sessions WHERE tenant_id = $1 AND expires_at < now()
+                     LIMIT $2 FOR UPDATE SKIP LOCKED)",
+            )
+            .bind(self.tenant.id())
+            .bind(self.config.batch_size)
             .execute(&mut *tx)
             .await
             .map_err(failed("delete expired sessions"))?
             .rows_affected();
-        tx.commit().await.map_err(failed("commit session clean-up"))?;
+            tx.commit().await.map_err(failed("commit session clean-up"))?;
+            totals.sessions_removed += removed;
+            if removed < u64::try_from(self.config.batch_size).unwrap_or(u64::MAX) {
+                break;
+            }
+        }
         Ok(())
     }
 
     async fn remove_idle_rate_limit_buckets(&self, totals: &mut Report) -> Result<(), StepFailed> {
-        let mut tx = begin_tenant_transaction(&self.pool, &self.tenant)
+        for _ in 0..MAX_BATCHES {
+            let mut tx = begin_tenant_transaction(&self.pool, &self.tenant)
+                .await
+                .map_err(failed("begin rate-limit clean-up"))?;
+            let removed = sqlx::query(
+                "DELETE FROM rate_limit_buckets WHERE (tenant_id, limiter, caller) IN (
+                     SELECT tenant_id, limiter, caller FROM rate_limit_buckets
+                      WHERE tenant_id = $1 AND updated_at < now() - interval '10 minutes'
+                      LIMIT $2 FOR UPDATE SKIP LOCKED)",
+            )
+            .bind(self.tenant.id())
+            .bind(self.config.batch_size)
+            .execute(&mut *tx)
             .await
-            .map_err(failed("begin rate-limit clean-up"))?;
-        totals.rate_limit_buckets_removed = sqlx::query(
-            "DELETE FROM rate_limit_buckets
-              WHERE tenant_id = $1 AND updated_at < now() - interval '10 minutes'",
-        )
-        .bind(self.tenant.id())
-        .execute(&mut *tx)
-        .await
-        .map_err(failed("delete idle rate-limit buckets"))?
-        .rows_affected();
-        tx.commit().await.map_err(failed("commit rate-limit clean-up"))?;
+            .map_err(failed("delete idle rate-limit buckets"))?
+            .rows_affected();
+            tx.commit().await.map_err(failed("commit rate-limit clean-up"))?;
+            totals.rate_limit_buckets_removed += removed;
+            if removed < u64::try_from(self.config.batch_size).unwrap_or(u64::MAX) {
+                break;
+            }
+        }
         Ok(())
     }
 

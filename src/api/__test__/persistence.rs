@@ -347,7 +347,7 @@ fn indexes_on_existing_tables_are_built_without_blocking_writes() {
             assert_eq!(statements.len(), 1, "{file} must hold exactly one statement");
         }
     }
-    assert_eq!(checked, 18, "expected the 18 indexes added to existing tables");
+    assert_eq!(checked, 20, "expected the 20 indexes added to existing tables");
 }
 
 #[test]
@@ -429,6 +429,7 @@ fn columns_used_in_filters_and_sorts_are_indexed() {
         ("audit_log", "(tenant_id, action, at DESC)", "last access review, key registration"),
         ("applications", "(tenant_id, decided_at)", "retention purge of decided applications"),
         ("documents", "(tenant_id, uploaded_at)", "retention purge of unfinished uploads"),
+        ("applications", "(tenant_id, status, created_at DESC, id DESC)", "search by status"),
     ];
     let indexes = indexes();
     for (table, columns, purpose) in needed {

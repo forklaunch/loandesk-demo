@@ -262,7 +262,7 @@ impl ApplicationsService {
                    OR replace(a.ein, '-', '') LIKE $3
                    OR a.address ILIKE $2 ESCAPE '\'
                    OR a.industry ILIKE $2 ESCAPE '\'
-                   OR a.status ILIKE $2 ESCAPE '\'
+                   OR a.status = $9
                    OR rm.full_name ILIKE $2 ESCAPE '\'
                    OR ($4::text[] IS NOT NULL AND a.search_tokens @> $4)
                    OR ($8::text[] IS NOT NULL AND a.search_tokens @> $8))
@@ -278,6 +278,7 @@ impl ApplicationsService {
         .bind(after_id)
         .bind(limit + 1)
         .bind(previous_tokens)
+        .bind(q.map(str::to_lowercase))
         .fetch_all(&mut *tx)
         .await
         .map_err(storage("list applications"))?;
@@ -315,21 +316,25 @@ impl ApplicationsService {
         let today = Utc::now().date_naive();
         let mut owners = Vec::new();
         let mut total_percent = 0.0;
-        for o in &body.owners {
+        for (position, o) in body.owners.iter().enumerate() {
             let name = text("Owner name", &o.full_name, 200)?;
-            // Never echo the submitted SSN back in an error message.
-            let ssn =
-                digits(&o.ssn, 9).ok_or_else(|| bad(format!("SSN for {name} must be 9 digits")))?;
+            // Errors name the owner by position on the form, never by anything
+            // submitted about them (name, SSN or date of birth).
+            let owner = position + 1;
+            let ssn = digits(&o.ssn, 9)
+                .ok_or_else(|| bad(format!("Owner {owner}: SSN must be 9 digits")))?;
             let dob = NaiveDate::parse_from_str(o.date_of_birth.trim(), "%Y-%m-%d")
                 .ok()
                 .filter(|dob| today.years_since(*dob).is_some_and(|age| (18..=120).contains(&age)))
                 .ok_or_else(|| {
                     bad(format!(
-                        "Date of birth for {name} is not valid (owners must be 18 or older)"
+                        "Owner {owner}: date of birth is not valid (owners must be 18 or older)"
                     ))
                 })?;
             if !(o.ownership_percent > 0.0 && o.ownership_percent <= 100.0) {
-                return Err(bad(format!("Ownership percent for {name} must be between 0 and 100")));
+                return Err(bad(format!(
+                    "Owner {owner}: ownership percent must be between 0 and 100"
+                )));
             }
             total_percent += o.ownership_percent;
             owners.push((name, ssn, dob, o.ownership_percent));
