@@ -37,6 +37,16 @@ fn unix_now() -> u64 {
     u64::try_from(Utc::now().timestamp()).unwrap_or(0)
 }
 
+/// The session cookie: never readable by scripts (`HttpOnly`), never sent
+/// cross-site (`SameSite=Strict`), and `Secure` wherever the site is served
+/// over HTTPS. `Settings::validate` refuses to start in production or as a
+/// hosted demo unless `COOKIE_SECURE` is on, so only a laptop on plain HTTP
+/// gets a cookie without it.
+fn session_cookie(value: &str, max_age: i64, secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{COOKIE_NAME}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}")
+}
+
 impl AuthService {
     pub fn new(db: Db, settings: Settings) -> Result<Self> {
         let dummy_hash = crypto::hash_password("not-a-real-password")
@@ -45,10 +55,7 @@ impl AuthService {
     }
 
     fn cookie(&self, value: &str, max_age: i64) -> String {
-        let secure = if self.settings.cookie_secure { "; Secure" } else { "" };
-        format!(
-            "{COOKIE_NAME}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}"
-        )
+        session_cookie(value, max_age, self.settings.cookie_secure)
     }
 
     /// Named, structured record of a refused action: who, what, on which record.
@@ -424,5 +431,27 @@ impl AuthService {
         disclosures.persist(&mut tx, self.db.tenant(), user.id).await?;
         tx.commit().await.map_err(storage("confirm two-factor"))?;
         Ok(OkBody { ok: true })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_cookie;
+
+    #[test]
+    fn session_cookies_are_http_only_secure_and_same_site() {
+        let cookie = session_cookie("token", 28_800, true);
+        let attributes: Vec<&str> = cookie.split("; ").collect();
+        assert_eq!(attributes[0], "loandesk_session=token");
+        for required in ["HttpOnly", "SameSite=Strict", "Secure", "Path=/", "Max-Age=28800"] {
+            assert!(attributes.contains(&required), "{cookie} lacks {required}");
+        }
+        // Signing out clears it with the same attributes.
+        let cleared = session_cookie("", 0, true);
+        assert!(cleared.contains("HttpOnly") && cleared.contains("SameSite=Strict"));
+        assert!(cleared.contains("Max-Age=0") && cleared.contains("Secure"));
+        // Only a local plain-HTTP stack leaves out Secure (production refuses
+        // COOKIE_SECURE=false; see config.rs).
+        assert!(!session_cookie("token", 1, false).contains("Secure"));
     }
 }
