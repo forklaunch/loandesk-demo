@@ -115,21 +115,20 @@ impl DocumentsService {
         if app.status != "submitted" {
             return Err(AppError::Conflict("This application has already been decided".into()));
         }
-        // Grants that were never used do not count against the limit.
-        sqlx::query(
-            "DELETE FROM documents WHERE application_id = $1 AND status = 'uploading'
-             AND uploaded_at < now() - interval '1 hour'",
+        // Grants that were never used do not count against the limit. They
+        // are not deleted here: the worker's scheduled job removes them with
+        // whatever reached object storage and an audit entry for each
+        // (`Lifecycle::remove_unfinished_uploads`).
+        let existing: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM documents
+              WHERE tenant_id = $2 AND application_id = $1
+                AND NOT (status = 'uploading' AND uploaded_at < now() - interval '1 hour')",
         )
         .bind(application)
-        .execute(&mut *tx)
+        .bind(self.db.tenant().to_string())
+        .fetch_one(&mut *tx)
         .await
-        .map_err(storage("clear unused upload grants"))?;
-        let existing: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM documents WHERE application_id = $1")
-                .bind(application)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(storage("count documents"))?;
+        .map_err(storage("count documents"))?;
         if existing >= MAX_DOCUMENTS_PER_APPLICATION {
             return Err(bad(format!(
                 "An application can have at most {MAX_DOCUMENTS_PER_APPLICATION} documents"

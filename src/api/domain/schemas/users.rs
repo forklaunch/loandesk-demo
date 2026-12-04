@@ -85,6 +85,8 @@ pub struct AccessReview {
 #[forklaunch_core::contract::schema]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessReviewRecorded {
+    /// The id the audit trail records this review under.
+    pub review_id: String,
     pub reviewed_at: DateTime<Utc>,
     #[field(min = 0, max = 1000000)]
     pub accounts: i64,

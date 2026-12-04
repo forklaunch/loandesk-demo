@@ -329,10 +329,23 @@ impl UsersService {
 
     /// The access review: every account with its role, second factor, last
     /// sign-in, open sessions and whether it is stale, plus when a review was
-    /// last recorded. Bounded: at most `ACCESS_REVIEW_LIMIT` accounts.
-    pub async fn access_review(&self) -> Result<AccessReview> {
+    /// last recorded. Bounded: at most `ACCESS_REVIEW_LIMIT` accounts. Reading
+    /// it shows every account's details, so the read is audited
+    /// (`access_review_viewed`), and the admin's CSV download is built from
+    /// this same response.
+    pub async fn access_review(&self, admin: &CurrentUser) -> Result<AccessReview> {
         let mut tx = self.db.tx().await?;
         let (review, _) = self.build_access_review(&mut tx).await?;
+        let accounts = review.users.len();
+        self.db
+            .audit(
+                &mut tx,
+                Some(admin.id),
+                "access_review_viewed",
+                Some(admin.id),
+                Some(&format!("accounts={accounts}")),
+            )
+            .await?;
         tx.commit().await.map_err(storage("build access review"))?;
         Ok(review)
     }
@@ -430,7 +443,27 @@ impl UsersService {
         let accounts = i64::try_from(review.users.len()).unwrap_or(i64::MAX);
         let detail =
             format!("accounts={accounts} stale={} disabled={disabled}", review.stale_accounts);
-        self.db.audit(&mut tx, Some(admin.id), ACCESS_REVIEW_RECORDED, None, Some(&detail)).await?;
+        // The review is a record of its own: one entry names it, and one entry
+        // per account names the account it covered, so each account's audit
+        // history shows when its access was last reviewed and by whom.
+        let review_id = Uuid::new_v4();
+        self.db
+            .audit(&mut tx, Some(admin.id), ACCESS_REVIEW_RECORDED, Some(review_id), Some(&detail))
+            .await?;
+        let reviewed: Vec<Uuid> =
+            review.users.iter().filter_map(|user| Uuid::parse_str(&user.id).ok()).collect();
+        sqlx::query(
+            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+             SELECT $1, 'account_access_reviewed', id, $2, $3, $4 FROM unnest($5::uuid[]) AS id",
+        )
+        .bind(admin.id)
+        .bind(review_id.to_string())
+        .bind(transport::request_id())
+        .bind(self.db.tenant().to_string())
+        .bind(&reviewed)
+        .execute(&mut *tx)
+        .await
+        .map_err(storage("record access review"))?;
         tx.commit().await.map_err(storage("record access review"))?;
         tracing::info!(
             event = "access_review_recorded",
@@ -442,6 +475,7 @@ impl UsersService {
             "access review recorded"
         );
         Ok(AccessReviewRecorded {
+            review_id: review_id.to_string(),
             reviewed_at: review.generated_at,
             accounts,
             stale_accounts: review.stale_accounts,

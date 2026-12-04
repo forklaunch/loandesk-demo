@@ -165,6 +165,9 @@ pub struct AccessReviewRecorded {
     #[serde(deserialize_with = "deserialize_required_field")]
     #[serde(rename = "disabled_accounts")]
     pub disabled_accounts: i64,
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "review_id")]
+    pub review_id: String,
     #[serde(with = "::forklaunch_universal_sdk::datetime")]
     #[serde(rename = "reviewed_at")]
     pub reviewed_at: ::forklaunch_universal_sdk::datetime::DateTime<

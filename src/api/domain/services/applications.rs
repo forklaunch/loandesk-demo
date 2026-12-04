@@ -502,7 +502,7 @@ impl ApplicationsService {
                     )
                     .await?,
                 // Last four only, taken from the sealed value's disclosure projection.
-                ssn_last4: self.db.ssn_last4(id, row.get("ssn_ciphertext"))?,
+                ssn_last4: self.db.ssn_last4(id, row.get("ssn_ciphertext"), reason, disclosures)?,
                 date_of_birth: self
                     .db
                     .reveal(

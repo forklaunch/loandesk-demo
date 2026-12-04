@@ -182,8 +182,8 @@
         "sha256": "bf055640883e5e339de6938aaaea6849344916ad1a80eca0877151ce44672c6b"
       },
       "src/api/api/controllers/users.rs": {
-        "bytes": 7545,
-        "sha256": "2dbbd7cd7267bba711f8a298147b33e2385e57567e6ed3e3e814b4f416d227da"
+        "bytes": 7550,
+        "sha256": "289faf11ea9754650916e4d091af42ca0c31411713df7ca623bb4da45dcc4ca6"
       },
       "src/api/api/mod.rs": {
         "bytes": 105,
@@ -278,24 +278,24 @@
         "sha256": "405f9050a84ccbc376312d388c09666e978d59ece91fd7724002f0a7c8efe59f"
       },
       "src/api/domain/schemas/users.rs": {
-        "bytes": 3969,
-        "sha256": "325830ca0fc51360cbfe0713be297a62129cf4b9a3ce3776253f41856fe124eb"
+        "bytes": 4054,
+        "sha256": "d44f9ad3893aebfece3cd704f8907ddab402f02b033c1367ba2ae2ac837583f1"
       },
       "src/api/domain/services/applications.rs": {
-        "bytes": 30631,
-        "sha256": "7044988622829aeffe4ef80d597339f6ba86439cc80b8e576b531a12039bd1d6"
+        "bytes": 30652,
+        "sha256": "945a7d7bc801fc27e00d781419705c21bf47703402d12ce4298f370043162147"
       },
       "src/api/domain/services/auth.rs": {
-        "bytes": 23923,
-        "sha256": "a61e9e29b7c537b00190116ddc77911503d1b63de95a498ca594676d2fea811f"
+        "bytes": 23926,
+        "sha256": "019e510e5829e6088f6f8330cd59c5ffd5bcc1a78569fbc4c8aa7de14ebab294"
       },
       "src/api/domain/services/browser_errors.rs": {
         "bytes": 8129,
         "sha256": "8bc6ccec2aa07c2a3936f48dc3b69234660c792ec76a0ba4c4ac4dc20e79025a"
       },
       "src/api/domain/services/documents.rs": {
-        "bytes": 17681,
-        "sha256": "e2200cd7ebed1af42fa9f6fa831c6c6f6ecb29007426a06d35dea77b1abca045"
+        "bytes": 17732,
+        "sha256": "2cb61d13737c980eda5762bcb2473dbebdade3d5d500e3461dfe86caefcde845"
       },
       "src/api/domain/services/health.rs": {
         "bytes": 3627,
@@ -306,8 +306,8 @@
         "sha256": "8e4f2bdfa06092c24a15baf1f8242672c48f809b92a51a3da4b060434582b566"
       },
       "src/api/domain/services/users.rs": {
-        "bytes": 20776,
-        "sha256": "43c9c0afe86844864a31fbcb8b51733ce24fe8a756abf202bb5ae23aded7ff97"
+        "bytes": 22239,
+        "sha256": "e9cbb150d5c1793e75eb6d5636ca2d17550674238e7d8799ea833eae6819b0c2"
       },
       "src/api/domain/totp.rs": {
         "bytes": 3308,
@@ -358,20 +358,20 @@
         "sha256": "adf4c25cffdaf49938b21beb5b1dec8384f8bb0bae4c71244bd4b1c1881ff258"
       },
       "src/api/persistence/legacy.rs": {
-        "bytes": 10925,
-        "sha256": "3a392aa8b5824558dfda56aef624bbaf479bbf5abbf141d829c9c5a1fcdf2ee2"
+        "bytes": 11840,
+        "sha256": "74f239505e69911edcfac4bab1b7f1fadd37d1513e8f590e0fd8f775a1cf1bf7"
       },
       "src/api/persistence/mod.rs": {
         "bytes": 221,
         "sha256": "a9e02969bcc1f246ae376c87eb9a654c4c9de4d4d58508799130346651fd9845"
       },
       "src/api/persistence/repository.rs": {
-        "bytes": 21509,
-        "sha256": "cb8e5bccd804e640f37a464bf3194b870db7ae534f5433f5a67d789b407435c8"
+        "bytes": 22215,
+        "sha256": "ec5ef0420f035b13599ad629a8e371a99884963207a3c17697f7f953bbc3d87b"
       },
       "src/api/persistence/rotation.rs": {
-        "bytes": 26853,
-        "sha256": "4b47121db2f9cf83f0e8046013211b312894f14e65e3d58dcea6aa184b1ba587"
+        "bytes": 28188,
+        "sha256": "cfbc5de2ddde4c1209355abd1e7504d2b0f7a0f2670405137c0f1854964f68fc"
       },
       "src/api/registrations.rs": {
         "bytes": 2950,
@@ -413,36 +413,36 @@
       "sha256": "dbc1a9e3ef9d648ffcfc968b1d8038914624bf2bf35b0b8a2a978e729a4a451b"
     },
     "src/api/sdk/rust/generated/models.rs": {
-      "bytes": 92939,
-      "sha256": "c89fea9f244917b7255b7f911f8a27ac50633e3b07911e01f357468d6b3c55c5"
+      "bytes": 93063,
+      "sha256": "87d5f7fbfa30151a73723a5e383cbeea01f111a34bdf0089cf2e4c38974f688f"
     },
     "src/api/sdk/rust/generated/schemas.rs": {
-      "bytes": 36279,
-      "sha256": "3e267c7bb30b6d63458f1e5d84bfd357442106df297d6ea6de0c83c3256b4b31"
+      "bytes": 36399,
+      "sha256": "1ed54770ad4e54c8354d7644cdfe1defd8d8e90b088af1eb9734cc3bc7cab1a8"
     },
     "src/api/sdk/typescript/bindings.json": {
-      "bytes": 547902,
-      "sha256": "a6ae5c3a5ab28fc6c4f1402694667049de6e95459dde6cf30ec6c386f0bc3583"
+      "bytes": 548122,
+      "sha256": "af411a71e1a6f8ea399c6c4c90d1fada0175ba0fafb9a9269df9eadc36ef64b2"
     },
     "src/api/sdk/typescript/contract.json": {
-      "bytes": 238928,
-      "sha256": "53342d3a700693e224138ae9129d7547b46487e5721af762a79bcdf1555e850e"
+      "bytes": 239036,
+      "sha256": "0468b85c96ccc7c48071f7c9ac995230f19dd9f1e94cb3c96a31011c78f5e690"
     },
     "src/api/sdk/typescript/index.ts": {
       "bytes": 31,
       "sha256": "24534d0c1d94e30ffc78a0fe1f2b241a15b05c63382c2c29a27b9294aae561e9"
     },
     "src/api/sdk/typescript/openapi.json": {
-      "bytes": 293462,
-      "sha256": "44128897213ec987d15c6e63c9afdac9802828e81b4d701326e57aa56e3af86f"
+      "bytes": 293678,
+      "sha256": "f78a70760dc7a2c1a48c85c7cd9302fa32ac1c29396a6448659195b21785dc22"
     },
     "src/api/sdk/typescript/sdk.ts": {
-      "bytes": 30485,
-      "sha256": "a02518fed701f96f1dc48904e7eed02add2133cb987b5c657bfa5de7458b3042"
+      "bytes": 30506,
+      "sha256": "6ddb1289fa422f2168962d56356b997bab44c3eeecbd59767fb35dfb8fd5e3c8"
     }
   },
   "graph": {
-    "canonicalSha256": "557abe531f6b4d6f8443b1a429a7191f3b4a81a0618a11a7f1b1b7e123de922b",
+    "canonicalSha256": "6a21f1a6e913856c8d1a8c57afe412385bdc0caefae9fc9c545f59ac699ff31e",
     "operations": 32,
     "sdkTargets": [
       "rust",

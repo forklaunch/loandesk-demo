@@ -15481,6 +15481,10 @@
                   "description": "The audit entry written when an admin records that the review was done.",
                   "type": "object",
                   "properties": {
+                    "review_id": {
+                      "description": "The id the audit trail records this review under.",
+                      "type": "string"
+                    },
                     "reviewed_at": {
                       "type": "string",
                       "format": "date-time",
@@ -15511,6 +15515,7 @@
                     }
                   },
                   "required": [
+                    "review_id",
                     "reviewed_at",
                     "accounts",
                     "stale_accounts",

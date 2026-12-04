@@ -220,7 +220,7 @@ impl AuthService {
             .await
             .map_err(storage("record failed sign-in"))?;
             if user_id.is_some() {
-                self.db.audit(&mut tx, user_id, "login_failed", None, None).await?;
+                self.db.audit(&mut tx, user_id, "login_failed", user_id, None).await?;
             }
             drop(disclosures);
             tx.commit().await.map_err(storage("record failed sign-in"))?;

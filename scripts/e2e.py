@@ -292,6 +292,10 @@ def main():
         and any(e["entity_id"] == created["id"] and e["detail"] == "Application.purpose_ciphertext: view-application" for e in reads),
         "opening an application left an audit entry for each personal field read, with the reason",
     )
+    check(
+        any(e["entity_id"] == owner["id"] and e["detail"] == "Owner.ssn_ciphertext (last 4): view-application" for e in reads),
+        "showing an SSN's last four digits is audited as a read too",
+    )
     check(any(e["action"] == "application_exported" and e["entity_id"] == created["id"] for e in trail), "so did the export")
     check(any(e["action"] == "application_created" and e["entity_id"] == created["id"] and e["user_id"] == maya_id for e in trail), "and creating the application")
     check("900551234" not in json.dumps(trail) and "Yarborough" not in json.dumps(trail), "audit entries hold identifiers and action names, never the values")

@@ -127,6 +127,22 @@ async fn seal_owner(
     .execute(&mut *connection)
     .await
     .map_err(storage("re-encrypt owner"))?;
+    audit_sealed(connection, vault.tenant(), &[owner.id]).await
+}
+
+/// One `legacy_fields_sealed` audit entry per converted record, in the
+/// transaction that converted it: no user (the migration did it), which
+/// record, when, and the request id `migrate`.
+async fn audit_sealed(connection: &mut PgConnection, tenant: Uuid, records: &[Uuid]) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+         SELECT NULL, 'legacy_fields_sealed', id, NULL, 'migrate', $2 FROM unnest($1::uuid[]) AS id",
+    )
+    .bind(records)
+    .bind(tenant.to_string())
+    .execute(&mut *connection)
+    .await
+    .map_err(storage("write re-encryption audit entries"))?;
     Ok(())
 }
 
@@ -209,6 +225,7 @@ pub async fn reencrypt(connection: &mut PgConnection, tenant: Uuid) -> Result<()
             .map_err(storage("re-encrypt application"))?;
             applications_done += 1;
         }
+        audit_sealed(&mut tx, tenant, &ids).await?;
         tx.commit().await.map_err(storage("commit legacy batch"))?;
     }
 
@@ -258,6 +275,8 @@ pub async fn reencrypt(connection: &mut PgConnection, tenant: Uuid) -> Result<()
             .map_err(storage("re-encrypt document name"))?;
             documents_done += 1;
         }
+        let ids: Vec<Uuid> = documents.iter().map(|row| row.get("id")).collect();
+        audit_sealed(&mut tx, tenant, &ids).await?;
         tx.commit().await.map_err(storage("commit legacy batch"))?;
     }
     tracing::info!(

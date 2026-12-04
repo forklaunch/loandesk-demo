@@ -920,6 +920,68 @@ fn scheduled_jobs_run_once_not_once_per_instance_and_cannot_overlap() {
     assert!(read("scripts/verify-lifecycle.py").contains("pg_advisory_lock(4107, 2)"));
 }
 
+/// The functions of a Rust source file (test modules left out), as
+/// (name, body up to the next function).
+fn functions(text: &str) -> Vec<(String, String)> {
+    let code = text.split("#[cfg(test)]").next().unwrap_or(text);
+    let mut found: Vec<(String, String)> = Vec::new();
+    for line in code.lines() {
+        let trimmed = line.trim_start();
+        let declaration = ["pub async fn ", "async fn ", "pub fn ", "fn ", "pub(crate) async fn "]
+            .iter()
+            .find_map(|prefix| trimmed.strip_prefix(prefix));
+        if let Some(rest) = declaration {
+            let name = rest.split(['(', '<']).next().unwrap_or("").to_owned();
+            found.push((name, String::new()));
+        } else if let Some((_, body)) = found.last_mut() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    found
+}
+
+#[test]
+fn changes_to_sensitive_records_write_an_audit_entry_in_the_same_transaction() {
+    // Every function that creates, changes or deletes a row of a table that
+    // holds personal or financial data also writes to the audit trail, in the
+    // same transaction (`Db::audit`, or an INSERT INTO audit_log on the same
+    // connection). The worker and the migration and rotation commands are held
+    // to the same rule as the API.
+    let tables = ["applications", "owners", "documents", "users", "user_mfa"];
+    let mut checked = 0;
+    for dir in ["src/api", "src/extraction"] {
+        for (name, text) in files(dir, &[".rs"]) {
+            if name.contains("/sdk/") || name.contains("__test__") {
+                continue;
+            }
+            for (function, body) in functions(&text) {
+                let writes = tables.iter().any(|table| {
+                    [
+                        format!("UPDATE {table} "),
+                        format!("DELETE FROM {table} "),
+                        format!("INSERT INTO {table} "),
+                    ]
+                    .iter()
+                    .any(|statement| body.contains(statement.as_str()))
+                });
+                if !writes {
+                    continue;
+                }
+                checked += 1;
+                assert!(
+                    body.contains(".audit(")
+                        || body.contains("INSERT INTO audit_log")
+                        || body.contains("audit_sealed(")
+                        || body.contains("audit_records("),
+                    "{name}: `{function}` changes a sensitive table without an audit entry"
+                );
+            }
+        }
+    }
+    assert!(checked >= 20, "checked only {checked} writing functions");
+}
+
 #[test]
 fn there_is_a_defined_way_to_roll_back() {
     // scripts/rollback.sh redeploys an earlier release only when every

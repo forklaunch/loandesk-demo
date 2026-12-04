@@ -63,10 +63,10 @@ pub async fn enable_user(
 }
 pub async fn access_review(
     State(state): State<AppState>,
-    _admin: CurrentUser,
+    admin: CurrentUser,
     (): (),
 ) -> Result<AccessReview, EndpointError> {
-    state.users.access_review().await.map_err(AppError::into_endpoint)
+    state.users.access_review(&admin).await.map_err(AppError::into_endpoint)
 }
 pub async fn record_access_review(
     State(state): State<AppState>,

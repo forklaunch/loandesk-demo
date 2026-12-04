@@ -463,8 +463,19 @@ impl Db {
     ) -> Result<String> {
         self.vault.reveal(member, resource, ciphertext, actor, reason, disclosures).await
     }
-    pub fn ssn_last4(&self, owner: Uuid, ciphertext: String) -> Result<String> {
-        self.vault.ssn_last4(owner, ciphertext)
+    /// The last four digits of an owner's SSN. Even this partial value is a
+    /// read of the sealed SSN, so it is recorded in `disclosures` like a full
+    /// reveal and reaches the audit trail with the request's other reads.
+    pub fn ssn_last4(
+        &self,
+        owner: Uuid,
+        ciphertext: String,
+        reason: &'static str,
+        disclosures: &Disclosures,
+    ) -> Result<String> {
+        let last4 = self.vault.ssn_last4(owner, ciphertext)?;
+        disclosures.note(owner, format!("Owner.ssn_ciphertext (last 4): {reason}"));
+        Ok(last4)
     }
     pub fn index_tokens<'a>(
         &self,
@@ -522,6 +533,11 @@ pub struct Disclosures {
 impl Disclosures {
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Records a read the framework does not report itself (a disclosure
+    /// projection such as an SSN's last four).
+    pub fn note(&self, resource: Uuid, field: String) {
+        self.events.lock().expect("disclosure lock").push((resource, field));
     }
     pub async fn persist(self, tx: &mut Tx<'_>, tenant: Uuid, actor: Uuid) -> Result<()> {
         let events = std::mem::take(&mut *self.events.lock().expect("disclosure lock"));

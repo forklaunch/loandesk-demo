@@ -37,6 +37,7 @@ export type AccessReviewEntry = {
 export type AccessReviewRecorded = {
   accounts: number;
   disabled_accounts: number;
+  review_id: string;
   reviewed_at: Date;
   stale_accounts: number
 };
