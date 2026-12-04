@@ -347,7 +347,59 @@ fn indexes_on_existing_tables_are_built_without_blocking_writes() {
             assert_eq!(statements.len(), 1, "{file} must hold exactly one statement");
         }
     }
-    assert_eq!(checked, 15, "expected the 15 indexes added to existing tables");
+    assert_eq!(checked, 18, "expected the 18 indexes added to existing tables");
+}
+
+#[test]
+fn tenant_unique_keys_lead_with_the_tenant() {
+    // A unique key that leaves out tenant_id is checked across every tenant's
+    // rows, so a write in one tenant could fail, or tell something, because of
+    // a row in another. Every unique index starts with tenant_id. The three
+    // 0001 constraints on the key alone stay until the contract release
+    // (migrations/README.md, "Tenant-scoped keys"), each with its scoped twin.
+    let unique: Vec<(String, String, String)> = indexes()
+        .into_iter()
+        .filter(|(name, _, _)| {
+            migrations().iter().any(|(_, sql)| {
+                statements(sql).iter().any(|statement| {
+                    statement.starts_with("CREATE UNIQUE INDEX")
+                        && statement.contains(name.as_str())
+                })
+            })
+        })
+        .collect();
+    for (name, table, definition) in &unique {
+        assert!(
+            definition.starts_with("(tenant_id,") || definition.contains("(tenant_id,"),
+            "unique index {name} on {table} does not start with tenant_id: {definition}"
+        );
+    }
+    for (table, key) in
+        [("users", "email"), ("applications", "reference"), ("documents", "storage_key")]
+    {
+        assert!(
+            unique
+                .iter()
+                .any(|(_, on, definition)| on == table
+                    && definition == &format!("(tenant_id, {key})")),
+            "{table} has no unique (tenant_id, {key})"
+        );
+    }
+    let init = migrations()[0].1.split_whitespace().collect::<Vec<_>>().join(" ");
+    let waiting = [
+        "email TEXT NOT NULL UNIQUE",
+        "reference TEXT NOT NULL UNIQUE",
+        "storage_key TEXT NOT NULL UNIQUE",
+    ];
+    let unscoped = init.matches(" UNIQUE").count();
+    assert_eq!(unscoped, waiting.len(), "0001 has a unique key that is not on the list to scope");
+    for key in waiting {
+        assert!(init.contains(key), "0001 no longer declares `{key}`; update this list");
+    }
+    // The code resolves user conflicts on the scoped key already.
+    let users = include_str!("../domain/services/users.rs");
+    assert!(users.contains("ON CONFLICT (tenant_id, email)"));
+    assert!(!users.contains("ON CONFLICT (email)"));
 }
 
 #[test]

@@ -186,6 +186,10 @@ impl Vault {
         &self.active_key_id
     }
 
+    pub fn tenant(&self) -> Uuid {
+        self.tenant
+    }
+
     /// Whether a stored value is already sealed under the active key.
     pub fn is_current(&self, stored: &str) -> bool {
         stored_key_id(stored).as_deref() == Some(self.active_key_id())
@@ -482,13 +486,15 @@ impl Db {
         detail: Option<&str>,
     ) -> Result<()> {
         sqlx::query(
-            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id) VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(user)
         .bind(action)
         .bind(entity)
         .bind(detail)
         .bind(transport::request_id())
+        .bind(self.tenant().to_string())
         .execute(&mut **tx)
         .await
         .map_err(storage("write audit entry"))?;
@@ -517,21 +523,22 @@ impl Disclosures {
     pub fn new() -> Self {
         Self::default()
     }
-    pub async fn persist(self, tx: &mut Tx<'_>, actor: Uuid) -> Result<()> {
+    pub async fn persist(self, tx: &mut Tx<'_>, tenant: Uuid, actor: Uuid) -> Result<()> {
         let events = std::mem::take(&mut *self.events.lock().expect("disclosure lock"));
         if events.is_empty() {
             return Ok(());
         }
         let (resources, fields): (Vec<Uuid>, Vec<String>) = events.into_iter().unzip();
         sqlx::query(
-            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id)
-             SELECT $1, 'protected_field_read', resource, field, $4
+            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+             SELECT $1, 'protected_field_read', resource, field, $4, $5
              FROM unnest($2::uuid[], $3::text[]) AS read(resource, field)",
         )
         .bind(actor)
         .bind(resources)
         .bind(fields)
         .bind(transport::request_id())
+        .bind(tenant.to_string())
         .execute(&mut **tx)
         .await
         .map_err(storage("write disclosure audit"))?;

@@ -230,17 +230,18 @@ impl AuthService {
             .map_err(storage("remove expired sessions"))?;
         let token = crypto::new_session_token();
         sqlx::query(
-            "INSERT INTO sessions (token_hash, user_id, expires_at)
-             VALUES ($1, $2, now() + make_interval(hours => $3))",
+            "INSERT INTO sessions (token_hash, user_id, expires_at, tenant_id)
+             VALUES ($1, $2, now() + make_interval(hours => $3), $4)",
         )
         .bind(crypto::sha256_hex(&token))
         .bind(user_id)
         .bind(self.settings.session_hours)
+        .bind(self.db.tenant().to_string())
         .execute(&mut *tx)
         .await
         .map_err(storage("create session"))?;
         self.db.audit(&mut tx, Some(user_id), "login", None, None).await?;
-        disclosures.persist(&mut tx, user_id).await?;
+        disclosures.persist(&mut tx, self.db.tenant(), user_id).await?;
         tx.commit().await.map_err(storage("create session"))?;
 
         transport::set_user(user_id);
@@ -327,12 +328,13 @@ impl AuthService {
             .rows_affected();
         let token = crypto::new_session_token();
         sqlx::query(
-            "INSERT INTO sessions (token_hash, user_id, expires_at)
-             VALUES ($1, $2, now() + make_interval(hours => $3))",
+            "INSERT INTO sessions (token_hash, user_id, expires_at, tenant_id)
+             VALUES ($1, $2, now() + make_interval(hours => $3), $4)",
         )
         .bind(crypto::sha256_hex(&token))
         .bind(user.id)
         .bind(self.settings.session_hours)
+        .bind(self.db.tenant().to_string())
         .execute(&mut *tx)
         .await
         .map_err(storage("create session"))?;
@@ -359,12 +361,13 @@ impl AuthService {
         let sealed = self.db.seal(&self.db.members.mfa_secret, user.id, &secret)?;
         let mut tx = self.db.tx().await?;
         sqlx::query(
-            "INSERT INTO user_mfa (user_id, secret_ciphertext) VALUES ($1, $2)
+            "INSERT INTO user_mfa (user_id, secret_ciphertext, tenant_id) VALUES ($1, $2, $3)
              ON CONFLICT (user_id) DO UPDATE SET secret_ciphertext = EXCLUDED.secret_ciphertext
-             WHERE user_mfa.confirmed_at IS NULL",
+             WHERE user_mfa.confirmed_at IS NULL AND user_mfa.tenant_id = $3",
         )
         .bind(user.id)
         .bind(sealed.ciphertext())
+        .bind(self.db.tenant().to_string())
         .execute(&mut *tx)
         .await
         .map_err(storage("store two-factor secret"))?;
@@ -418,7 +421,7 @@ impl AuthService {
             .await
             .map_err(storage("end other sessions"))?;
         self.db.audit(&mut tx, Some(user.id), "mfa_enabled", Some(user.id), None).await?;
-        disclosures.persist(&mut tx, user.id).await?;
+        disclosures.persist(&mut tx, self.db.tenant(), user.id).await?;
         tx.commit().await.map_err(storage("confirm two-factor"))?;
         Ok(OkBody { ok: true })
     }

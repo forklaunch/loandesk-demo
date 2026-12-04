@@ -141,8 +141,9 @@ impl DocumentsService {
         let sealed_name = self.db.seal(&self.db.members.filename, id, &filename)?;
         sqlx::query(
             "INSERT INTO documents (id, application_id, doc_type, filename_ciphertext, size_bytes,
-                                    storage_key, classification, uploaded_by, status, request_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'uploading', $9)",
+                                    storage_key, classification, uploaded_by, status, request_id,
+                                    tenant_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'uploading', $9, $10)",
         )
         .bind(id)
         .bind(application)
@@ -153,6 +154,7 @@ impl DocumentsService {
         .bind(DOCUMENT_CLASSIFICATION)
         .bind(user.id)
         .bind(transport::request_id())
+        .bind(self.db.tenant().to_string())
         .execute(&mut *tx)
         .await
         .map_err(storage("record document"))?;
@@ -330,7 +332,7 @@ impl DocumentsService {
             .await?;
         let url = self.store.download_url(&row.get::<String, _>("storage_key"), &filename).await?;
         self.db.audit(&mut tx, Some(user.id), "document_downloaded", Some(document), None).await?;
-        disclosures.persist(&mut tx, user.id).await?;
+        disclosures.persist(&mut tx, self.db.tenant(), user.id).await?;
         tx.commit().await.map_err(storage("record download"))?;
         tracing::info!(
             event = "document_downloaded",

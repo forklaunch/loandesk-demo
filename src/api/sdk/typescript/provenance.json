@@ -282,20 +282,20 @@
         "sha256": "325830ca0fc51360cbfe0713be297a62129cf4b9a3ce3776253f41856fe124eb"
       },
       "src/api/domain/services/applications.rs": {
-        "bytes": 30210,
-        "sha256": "68911bb5a56bc85e78600a298e8b91495b0426e4536a5a72790fbb0593e856a1"
+        "bytes": 30387,
+        "sha256": "a3b3542b83e3366e1cd4afa2703479d7d26f739d6b36c342ddadf6f59b8f312f"
       },
       "src/api/domain/services/auth.rs": {
-        "bytes": 17161,
-        "sha256": "6e76eb1fa5f23dfa9fdd40989f01d3242fadb41aa2eecd663dd1658e3c6a21e0"
+        "bytes": 17402,
+        "sha256": "abd382bb5f3050ffcb91113917b38d378472fae002b4760944e9b912431449f7"
       },
       "src/api/domain/services/browser_errors.rs": {
         "bytes": 8129,
         "sha256": "8bc6ccec2aa07c2a3936f48dc3b69234660c792ec76a0ba4c4ac4dc20e79025a"
       },
       "src/api/domain/services/documents.rs": {
-        "bytes": 17329,
-        "sha256": "55c03d4b0a91cb830f2801cf8ba6fad5131df69c7adbf2e170a681f5a9016d3a"
+        "bytes": 17443,
+        "sha256": "d6c9f1aa0c977558db29686443c55a73413a87434c5d0252dbd0edc34d69e9f1"
       },
       "src/api/domain/services/health.rs": {
         "bytes": 3627,
@@ -306,8 +306,8 @@
         "sha256": "8e4f2bdfa06092c24a15baf1f8242672c48f809b92a51a3da4b060434582b566"
       },
       "src/api/domain/services/users.rs": {
-        "bytes": 20706,
-        "sha256": "424afeb6edc264457f739f0afad66b9a57df30e67635b7752d51131ffe37c86b"
+        "bytes": 20776,
+        "sha256": "43c9c0afe86844864a31fbcb8b51733ce24fe8a756abf202bb5ae23aded7ff97"
       },
       "src/api/domain/totp.rs": {
         "bytes": 3308,
@@ -366,12 +366,12 @@
         "sha256": "a9e02969bcc1f246ae376c87eb9a654c4c9de4d4d58508799130346651fd9845"
       },
       "src/api/persistence/repository.rs": {
-        "bytes": 21315,
-        "sha256": "e0ecd491db6032e59f8ffc0d6a5d8650ec4f7ebe318e917ae375576aa10b118e"
+        "bytes": 21509,
+        "sha256": "cb8e5bccd804e640f37a464bf3194b870db7ae534f5433f5a67d789b407435c8"
       },
       "src/api/persistence/rotation.rs": {
-        "bytes": 26600,
-        "sha256": "c6f978d7977bcd0fd108a7aac215160b7a849040651d2553c23e0a47961e1a67"
+        "bytes": 26853,
+        "sha256": "4b47121db2f9cf83f0e8046013211b312894f14e65e3d58dcea6aa184b1ba587"
       },
       "src/api/registrations.rs": {
         "bytes": 2950,

@@ -353,8 +353,8 @@ impl ApplicationsService {
         let reference: Option<String> = sqlx::query_scalar(
             "INSERT INTO applications (id, reference, legal_name, ein, address, industry,
                                        requested_amount, purpose_ciphertext, search_tokens,
-                                       idempotency_key, created_by)
-             VALUES ($1, 'LD-' || nextval('application_ref_seq'), $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                       idempotency_key, created_by, tenant_id)
+             VALUES ($1, 'LD-' || nextval('application_ref_seq'), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              ON CONFLICT (tenant_id, created_by, idempotency_key) WHERE idempotency_key IS NOT NULL
              DO NOTHING
              RETURNING reference",
@@ -369,6 +369,7 @@ impl ApplicationsService {
         .bind(&tokens)
         .bind(&idempotency_key)
         .bind(user.id)
+        .bind(self.db.tenant().to_string())
         .fetch_optional(&mut *tx)
         .await
         .map_err(storage("create application"))?;
@@ -406,8 +407,8 @@ impl ApplicationsService {
             row.validate_protected_storage().map_err(storage("validate owner storage"))?;
             sqlx::query(
                 "INSERT INTO owners (id, application_id, full_name_ciphertext, ssn_ciphertext,
-                                     date_of_birth_ciphertext, ownership_percent)
-                 VALUES ($1, $2, $3, $4, $5, $6)",
+                                     date_of_birth_ciphertext, ownership_percent, tenant_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(row.id)
             .bind(row.application_id)
@@ -415,6 +416,7 @@ impl ApplicationsService {
             .bind(row.ssn_ciphertext.ciphertext())
             .bind(row.date_of_birth_ciphertext.ciphertext())
             .bind(row.ownership_percent)
+            .bind(self.db.tenant().to_string())
             .execute(&mut *tx)
             .await
             .map_err(storage("create owner"))?;
@@ -584,7 +586,7 @@ impl ApplicationsService {
         let documents = self.documents(&mut tx, id, user, REASON, &disclosures).await?;
         let application = self.reveal_application(row, user, REASON, &disclosures).await?;
         // Reading a borrower's record is itself recorded, field by field.
-        disclosures.persist(&mut tx, user.id).await?;
+        disclosures.persist(&mut tx, self.db.tenant(), user.id).await?;
         tx.commit().await.map_err(storage("record application view"))?;
         Ok(ApplicationDetail {
             application,
@@ -691,7 +693,7 @@ impl ApplicationsService {
             )
             .await?;
         self.db.audit(&mut tx, Some(user.id), "ssn_revealed", Some(owner_id), None).await?;
-        disclosures.persist(&mut tx, user.id).await?;
+        disclosures.persist(&mut tx, self.db.tenant(), user.id).await?;
         tx.commit().await.map_err(storage("record ssn reveal"))?;
         // Also a named log event, so an unusual number of reveals can alert.
         tracing::info!(
@@ -720,7 +722,7 @@ impl ApplicationsService {
         let documents = self.documents(&mut tx, id, user, REASON, &disclosures).await?;
         let application = self.reveal_application(row, user, REASON, &disclosures).await?;
         self.db.audit(&mut tx, Some(user.id), "application_exported", Some(id), None).await?;
-        disclosures.persist(&mut tx, user.id).await?;
+        disclosures.persist(&mut tx, self.db.tenant(), user.id).await?;
         tx.commit().await.map_err(storage("record export"))?;
         tracing::info!(
             event = "application_exported",

@@ -154,9 +154,9 @@ impl UsersService {
 
         let mut tx = self.db.tx().await?;
         let row = sqlx::query(
-            "INSERT INTO users (id, email, full_name, role, password_hash)
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (email) DO NOTHING
+            "INSERT INTO users (id, email, full_name, role, password_hash, tenant_id)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (tenant_id, email) DO NOTHING
              RETURNING id, email, full_name, role, created_at, last_login_at, disabled_at",
         )
         .bind(Uuid::new_v4())
@@ -164,6 +164,7 @@ impl UsersService {
         .bind(&full_name)
         .bind(role)
         .bind(hash)
+        .bind(self.db.tenant().to_string())
         .fetch_optional(&mut *tx)
         .await
         .map_err(storage("create user"))?

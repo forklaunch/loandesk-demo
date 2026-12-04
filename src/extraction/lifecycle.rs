@@ -349,13 +349,14 @@ impl Lifecycle {
             .rows_affected();
         // Who (the scheduled job: no user), what, which record, when, and why.
         sqlx::query(
-            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id)
-             SELECT NULL, 'application_purged', purged.id, purged.detail, $3
+            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+             SELECT NULL, 'application_purged', purged.id, purged.detail, $3, $4
              FROM unnest($1::uuid[], $2::text[]) AS purged(id, detail)",
         )
         .bind(&ids)
         .bind(&details)
         .bind(ACTOR)
+        .bind(self.tenant.id())
         .execute(&mut *tx)
         .await
         .map_err(failed("write purge audit entries"))?;
@@ -417,11 +418,12 @@ impl Lifecycle {
                 .map_err(failed("delete unfinished uploads"))?
                 .rows_affected();
             sqlx::query(
-                "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id)
-                 SELECT NULL, 'document_upload_expired', id, NULL, $2 FROM unnest($1::uuid[]) AS id",
+                "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+                 SELECT NULL, 'document_upload_expired', id, NULL, $2, $3 FROM unnest($1::uuid[]) AS id",
             )
             .bind(&ids)
             .bind(ACTOR)
+            .bind(self.tenant.id())
             .execute(&mut *tx)
             .await
             .map_err(failed("write upload clean-up audit entries"))?;
@@ -533,11 +535,12 @@ impl Lifecycle {
             .await
             .map_err(failed("end sessions of stale accounts"))?;
         sqlx::query(
-            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id)
-             SELECT NULL, 'user_disabled', id, 'inactive', $2 FROM unnest($1::uuid[]) AS id",
+            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+             SELECT NULL, 'user_disabled', id, 'inactive', $2, $3 FROM unnest($1::uuid[]) AS id",
         )
         .bind(&disable)
         .bind(ACTOR)
+        .bind(self.tenant.id())
         .execute(&mut *tx)
         .await
         .map_err(failed("write stale account audit entries"))?;
