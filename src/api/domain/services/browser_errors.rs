@@ -17,7 +17,6 @@ use crate::{
 
 const KINDS: [&str; 3] = ["error", "unhandledrejection", "render"];
 const MAX_FRAMES: usize = 20;
-const MAX_FRAME_CHARS: usize = 200;
 const MAX_PER_MINUTE: u32 = 60;
 
 /// A report reduced to what may be logged.
@@ -54,45 +53,41 @@ fn screen(value: &str) -> String {
     format!("#/{}", parts.join("/"))
 }
 
-/// Keeps lines that look like stack frames ("at fn (file.js:1:2)" or
-/// "fn@file.js:1:2") and are made only of characters such frames use. The
-/// first line of a browser stack repeats the error message; it is not a frame
-/// and is dropped with everything else that does not fit.
+/// The code location of one stack frame and nothing else: the script's path
+/// on this site, the line and the column (`assets/index-x.js:40:1234`). The
+/// function name, the host, any query string and every line that is not a
+/// frame (the first line of a browser stack repeats the error message) are
+/// dropped, so nothing a user typed, an email address or a name can reach the
+/// log through a stack.
+fn location(line: &str) -> Option<String> {
+    let line = line.trim().trim_end_matches(')');
+    let (rest, column) = line.rsplit_once(':')?;
+    let (rest, row) = rest.rsplit_once(':')?;
+    let numeric = |part: &str| {
+        !part.is_empty() && part.len() <= 7 && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    if !numeric(row) || !numeric(column) {
+        return None;
+    }
+    // The script path: after the host when there is one, else after the
+    // last space, `(` or `@`.
+    let path = match rest.rfind("://") {
+        Some(scheme) => rest[scheme + 3..].split_once('/')?.1,
+        None => rest.rsplit([' ', '(', '@']).next()?.trim_start_matches('/'),
+    };
+    let segment = |part: &str| {
+        !part.is_empty()
+            && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    let valid = path.ends_with(".js")
+        && path.len() <= 120
+        && path.split('/').all(segment)
+        && !path.split('/').any(|part| part == "..");
+    valid.then(|| format!("{path}:{row}:{column}"))
+}
+
 fn frames(stack: &str) -> Vec<String> {
-    stack
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with("at ") || line.contains('@'))
-        .filter(|line| line.len() <= MAX_FRAME_CHARS)
-        .filter(|line| {
-            line.chars().all(|c| {
-                c.is_ascii_alphanumeric()
-                    || matches!(
-                        c,
-                        ' ' | '_'
-                            | '$'
-                            | '.'
-                            | '<'
-                            | '>'
-                            | '/'
-                            | ':'
-                            | '@'
-                            | '('
-                            | ')'
-                            | '-'
-                            | '['
-                            | ']'
-                    )
-            })
-        })
-        .filter(|line| {
-            line.rsplit(':')
-                .next()
-                .is_some_and(|tail| tail.trim_end_matches(')').chars().all(|c| c.is_ascii_digit()))
-        })
-        .take(MAX_FRAMES)
-        .map(str::to_owned)
-        .collect()
+    stack.lines().filter_map(location).take(MAX_FRAMES).collect()
 }
 
 pub fn sanitize(report: &BrowserErrorReport) -> Option<Sanitized> {
@@ -191,15 +186,37 @@ mod tests {
         assert_eq!(sanitized.screen, "#/applications/:id");
         assert_eq!(
             sanitized.frames,
-            [
-                "at submit (http://127.0.0.1:41080/assets/index-ZXnfeADE.js:40:1234)",
-                "render@http://127.0.0.1:41080/assets/index-ZXnfeADE.js:7:21",
-            ]
+            ["assets/index-ZXnfeADE.js:40:1234", "assets/index-ZXnfeADE.js:7:21"]
         );
         let unknown = BrowserErrorReport { kind: "anything".into(), ..report() };
         assert_eq!(sanitize(&unknown), None);
         let odd = BrowserErrorReport { class: "Eleanor Whitfield".into(), ..report() };
         assert_eq!(sanitize(&odd).unwrap().class, "Error");
+    }
+
+    #[test]
+    fn a_frame_keeps_only_its_code_location() {
+        for (frame, kept) in [
+            (
+                "at submit (https://loans.example/assets/index-a1.js:40:12)",
+                Some("assets/index-a1.js:40:12"),
+            ),
+            (
+                "render@https://loans.example/assets/index-a1.js:7:21",
+                Some("assets/index-a1.js:7:21"),
+            ),
+            (
+                "at Eleanor Whitfield (https://loans.example/assets/index-a1.js:3:4)",
+                Some("assets/index-a1.js:3:4"),
+            ),
+            ("at eleanor@example.com:1:2", None),
+            ("at x (https://loans.example/assets/eleanor@example.com.js:1:2)", None),
+            ("at x (https://loans.example/assets/index.js?ssn=900551234:1:2)", None),
+            ("at x (https://loans.example/../../etc/passwd.js:1:2)", None),
+            ("TypeError: SSN for Eleanor Whitfield must be 9 digits", None),
+        ] {
+            assert_eq!(location(frame).as_deref(), kept, "{frame}");
+        }
     }
 
     #[test]
