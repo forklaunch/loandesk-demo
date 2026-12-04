@@ -8,6 +8,13 @@
 //!   or a slow database shows first), the readiness query and each commit.
 //! - `loandesk.dependency.errors` (counter; `operation`): every failed
 //!   dependency call, counted where it is logged (`error::storage`).
+//! - `loandesk.business.events` (counter; `event`, `outcome`): the domain
+//!   events that show the product is being used, counted after their
+//!   transaction commits: `application_created`, `application_decided`
+//!   (`approved` or `declined`), `document_uploaded`, `document_downloaded`
+//!   and `application_exported`. A silent drop in any of them is visible on the
+//!   overview dashboard and alerted (`LoanDeskNoApplicationActivity`). The
+//!   worker counts its extraction outcomes itself (`loandesk.extraction.jobs`).
 //!
 //! Individual SQL statements are not timed one by one; each is bounded by the
 //! statement timeout, and its time is part of the request duration the
@@ -18,17 +25,19 @@ use std::{sync::OnceLock, time::Instant};
 
 pub const DURATION: &str = "loandesk.dependency.duration_ms";
 pub const ERRORS: &str = "loandesk.dependency.errors";
+pub const BUSINESS_EVENTS: &str = "loandesk.business.events";
 pub const POSTGRESQL: &str = "postgresql";
 pub const OBJECT_STORE: &str = "object_store";
 
 static COLLECTOR: OnceLock<OpenTelemetryCollector> = OnceLock::new();
 
-/// Registers the two instruments. Called once at startup; before that (and in
-/// unit tests) recording is a no-op.
+/// Registers the three instruments. Called once at startup; before that (and
+/// in unit tests) recording is a no-op.
 pub fn install(mut telemetry: OpenTelemetryCollector) -> Result<(), &'static str> {
     telemetry
         .define_metric(DURATION, MetricType::Histogram)
         .and_then(|()| telemetry.define_metric(ERRORS, MetricType::Counter))
+        .and_then(|()| telemetry.define_metric(BUSINESS_EVENTS, MetricType::Counter))
         .map_err(|_| "dependency metrics could not be registered")?;
     let _ = COLLECTOR.set(telemetry);
     Ok(())
@@ -55,6 +64,18 @@ pub fn observe(dependency: &'static str, operation: &'static str, started: Insta
 pub fn failed(operation: &'static str) {
     if let Some(telemetry) = COLLECTOR.get() {
         let _ = telemetry.record_metric(ERRORS, 1.0, &[KeyValue::new("operation", operation)]);
+    }
+}
+
+/// Counts one business event. `outcome` is a fixed word (`ok`, `approved`,
+/// `declined`), never request data.
+pub fn business_event(event: &'static str, outcome: &'static str) {
+    if let Some(telemetry) = COLLECTOR.get() {
+        let _ = telemetry.record_metric(
+            BUSINESS_EVENTS,
+            1.0,
+            &[KeyValue::new("event", event), KeyValue::new("outcome", outcome)],
+        );
     }
 }
 

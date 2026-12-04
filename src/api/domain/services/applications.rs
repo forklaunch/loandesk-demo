@@ -423,6 +423,7 @@ impl ApplicationsService {
         }
         self.db.audit(&mut tx, Some(user.id), "application_created", Some(id), None).await?;
         tx.commit().await.map_err(storage("create application"))?;
+        crate::dependency_metrics::business_event("application_created", "ok");
         tracing::info!(
             event = "application_created",
             application = %id,
@@ -648,6 +649,7 @@ impl ApplicationsService {
         tx.commit().await.map_err(storage("decide application"))?;
         // One of two fixed words, never the request text.
         let outcome = if body.decision == "approved" { "approved" } else { "declined" };
+        crate::dependency_metrics::business_event("application_decided", outcome);
         tracing::info!(
             event = "application_decided",
             application = %id,
@@ -724,6 +726,7 @@ impl ApplicationsService {
         self.db.audit(&mut tx, Some(user.id), "application_exported", Some(id), None).await?;
         disclosures.persist(&mut tx, self.db.tenant(), user.id).await?;
         tx.commit().await.map_err(storage("record export"))?;
+        crate::dependency_metrics::business_event("application_exported", "ok");
         tracing::info!(
             event = "application_exported",
             user_id = %user.id,
