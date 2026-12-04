@@ -161,6 +161,7 @@ impl ApplicationHandler {
         document: Uuid,
         application: Uuid,
         attempt: u32,
+        queued_by: &str,
     ) -> Result<Outcome, Transient> {
         // Check state before acting: a redelivered job must not redo finished work.
         let mut tx =
@@ -258,15 +259,32 @@ impl ApplicationHandler {
             .execute(&mut *tx)
             .await
             .map_err(transient("save figures"))?;
+            // Who (the worker: no user), what, which records, when, and the
+            // request that queued the job, in the transaction of the change.
+            // The detail names the figures found, never their values.
+            let found = figures.found().join(",");
+            sqlx::query(
+                "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+                 VALUES (NULL, 'document_figures_extracted', $1, $3, $4, $5),
+                        (NULL, 'application_figures_updated', $2, $3, $4, $5)",
+            )
+            .bind(document)
+            .bind(application)
+            .bind(found)
+            .bind(queued_by)
+            .bind(self.tenant.id())
+            .execute(&mut *tx)
+            .await
+            .map_err(transient("audit figures"))?;
         }
         tx.commit().await.map_err(transient("save figures"))?;
         Ok(Outcome::Extracted(figures))
     }
 
-    async fn mark(&self, document: Uuid, status: &str, error: &str) {
+    async fn mark(&self, document: Uuid, status: &str, error: &str, queued_by: &str) {
         let result = async {
             let mut tx = begin_tenant_transaction(&self.pool, &self.tenant).await?;
-            sqlx::query(
+            let changed = sqlx::query(
                 "UPDATE documents SET status = $2, error = $3, locked_at = NULL WHERE id = $1 AND status <> 'done'",
             )
             .bind(document)
@@ -274,7 +292,21 @@ impl ApplicationHandler {
             .bind(error)
             .execute(&mut *tx)
             .await
-            .map_err(|_| forklaunch_core::common::FrameworkError::new("persistence_error", "update failed"))?;
+            .map_err(|_| forklaunch_core::common::FrameworkError::new("persistence_error", "update failed"))?
+            .rows_affected();
+            if changed == 1 {
+                sqlx::query(
+                    "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+                     VALUES (NULL, 'document_status_changed', $1, $2, $3, $4)",
+                )
+                .bind(document)
+                .bind(status)
+                .bind(queued_by)
+                .bind(self.tenant.id())
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| forklaunch_core::common::FrameworkError::new("persistence_error", "audit failed"))?;
+            }
             tx.commit()
                 .await
                 .map_err(|_| forklaunch_core::common::FrameworkError::new("persistence_error", "commit failed"))
@@ -323,7 +355,7 @@ impl JobHandler for ApplicationHandler {
         );
         let traced = trace.clone();
         async {
-            match self.run(document, application, attempt).await {
+            match self.run(document, application, attempt, &queued_by).await {
                 Ok(Outcome::Extracted(figures)) => {
                     // Log ids and which fields were found, never the values.
                     tracing::info!(
@@ -344,7 +376,7 @@ impl JobHandler for ApplicationHandler {
                     Ok(())
                 }
                 Ok(Outcome::Unreadable(reason)) => {
-                    self.mark(document, "failed", reason).await;
+                    self.mark(document, "failed", reason, &queued_by).await;
                     tracing::warn!(event = "job_failed", document = %document, error = reason, retryable = false, "document could not be read; not retried");
                     self.measure("unreadable", started);
                     Ok(())
@@ -352,9 +384,9 @@ impl JobHandler for ApplicationHandler {
                 Err(Transient(step)) => {
                     let last = attempt >= self.max_attempts;
                     if last {
-                        self.mark(document, "failed", "processing did not finish after several attempts").await;
+                        self.mark(document, "failed", "processing did not finish after several attempts", &queued_by).await;
                     } else {
-                        self.mark(document, "pending", "temporary problem reading the document; it will be retried").await;
+                        self.mark(document, "pending", "temporary problem reading the document; it will be retried", &queued_by).await;
                     }
                     tracing::error!(
                         event = "job_failed",

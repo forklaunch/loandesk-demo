@@ -262,7 +262,7 @@ impl ApplicationsService {
                    OR replace(a.ein, '-', '') LIKE $3
                    OR a.address ILIKE $2 ESCAPE '\'
                    OR a.industry ILIKE $2 ESCAPE '\'
-                   OR a.status ILIKE $2 ESCAPE '\'
+                   OR a.status = $9
                    OR rm.full_name ILIKE $2 ESCAPE '\'
                    OR ($4::text[] IS NOT NULL AND a.search_tokens @> $4)
                    OR ($8::text[] IS NOT NULL AND a.search_tokens @> $8))
@@ -278,6 +278,7 @@ impl ApplicationsService {
         .bind(after_id)
         .bind(limit + 1)
         .bind(previous_tokens)
+        .bind(q.map(str::to_lowercase))
         .fetch_all(&mut *tx)
         .await
         .map_err(storage("list applications"))?;
@@ -315,21 +316,25 @@ impl ApplicationsService {
         let today = Utc::now().date_naive();
         let mut owners = Vec::new();
         let mut total_percent = 0.0;
-        for o in &body.owners {
+        for (position, o) in body.owners.iter().enumerate() {
             let name = text("Owner name", &o.full_name, 200)?;
-            // Never echo the submitted SSN back in an error message.
-            let ssn =
-                digits(&o.ssn, 9).ok_or_else(|| bad(format!("SSN for {name} must be 9 digits")))?;
+            // Errors name the owner by position on the form, never by anything
+            // submitted about them (name, SSN or date of birth).
+            let owner = position + 1;
+            let ssn = digits(&o.ssn, 9)
+                .ok_or_else(|| bad(format!("Owner {owner}: SSN must be 9 digits")))?;
             let dob = NaiveDate::parse_from_str(o.date_of_birth.trim(), "%Y-%m-%d")
                 .ok()
                 .filter(|dob| today.years_since(*dob).is_some_and(|age| (18..=120).contains(&age)))
                 .ok_or_else(|| {
                     bad(format!(
-                        "Date of birth for {name} is not valid (owners must be 18 or older)"
+                        "Owner {owner}: date of birth is not valid (owners must be 18 or older)"
                     ))
                 })?;
             if !(o.ownership_percent > 0.0 && o.ownership_percent <= 100.0) {
-                return Err(bad(format!("Ownership percent for {name} must be between 0 and 100")));
+                return Err(bad(format!(
+                    "Owner {owner}: ownership percent must be between 0 and 100"
+                )));
             }
             total_percent += o.ownership_percent;
             owners.push((name, ssn, dob, o.ownership_percent));
@@ -353,8 +358,8 @@ impl ApplicationsService {
         let reference: Option<String> = sqlx::query_scalar(
             "INSERT INTO applications (id, reference, legal_name, ein, address, industry,
                                        requested_amount, purpose_ciphertext, search_tokens,
-                                       idempotency_key, created_by)
-             VALUES ($1, 'LD-' || nextval('application_ref_seq'), $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                       idempotency_key, created_by, tenant_id)
+             VALUES ($1, 'LD-' || nextval('application_ref_seq'), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              ON CONFLICT (tenant_id, created_by, idempotency_key) WHERE idempotency_key IS NOT NULL
              DO NOTHING
              RETURNING reference",
@@ -369,6 +374,7 @@ impl ApplicationsService {
         .bind(&tokens)
         .bind(&idempotency_key)
         .bind(user.id)
+        .bind(self.db.tenant().to_string())
         .fetch_optional(&mut *tx)
         .await
         .map_err(storage("create application"))?;
@@ -406,8 +412,8 @@ impl ApplicationsService {
             row.validate_protected_storage().map_err(storage("validate owner storage"))?;
             sqlx::query(
                 "INSERT INTO owners (id, application_id, full_name_ciphertext, ssn_ciphertext,
-                                     date_of_birth_ciphertext, ownership_percent)
-                 VALUES ($1, $2, $3, $4, $5, $6)",
+                                     date_of_birth_ciphertext, ownership_percent, tenant_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(row.id)
             .bind(row.application_id)
@@ -415,12 +421,14 @@ impl ApplicationsService {
             .bind(row.ssn_ciphertext.ciphertext())
             .bind(row.date_of_birth_ciphertext.ciphertext())
             .bind(row.ownership_percent)
+            .bind(self.db.tenant().to_string())
             .execute(&mut *tx)
             .await
             .map_err(storage("create owner"))?;
         }
         self.db.audit(&mut tx, Some(user.id), "application_created", Some(id), None).await?;
         tx.commit().await.map_err(storage("create application"))?;
+        crate::dependency_metrics::business_event("application_created", "ok");
         tracing::info!(
             event = "application_created",
             application = %id,
@@ -499,7 +507,7 @@ impl ApplicationsService {
                     )
                     .await?,
                 // Last four only, taken from the sealed value's disclosure projection.
-                ssn_last4: self.db.ssn_last4(id, row.get("ssn_ciphertext"))?,
+                ssn_last4: self.db.ssn_last4(id, row.get("ssn_ciphertext"), reason, disclosures)?,
                 date_of_birth: self
                     .db
                     .reveal(
@@ -584,7 +592,7 @@ impl ApplicationsService {
         let documents = self.documents(&mut tx, id, user, REASON, &disclosures).await?;
         let application = self.reveal_application(row, user, REASON, &disclosures).await?;
         // Reading a borrower's record is itself recorded, field by field.
-        disclosures.persist(&mut tx, user.id).await?;
+        disclosures.persist(&mut tx, self.db.tenant(), user.id).await?;
         tx.commit().await.map_err(storage("record application view"))?;
         Ok(ApplicationDetail {
             application,
@@ -646,6 +654,7 @@ impl ApplicationsService {
         tx.commit().await.map_err(storage("decide application"))?;
         // One of two fixed words, never the request text.
         let outcome = if body.decision == "approved" { "approved" } else { "declined" };
+        crate::dependency_metrics::business_event("application_decided", outcome);
         tracing::info!(
             event = "application_decided",
             application = %id,
@@ -691,7 +700,7 @@ impl ApplicationsService {
             )
             .await?;
         self.db.audit(&mut tx, Some(user.id), "ssn_revealed", Some(owner_id), None).await?;
-        disclosures.persist(&mut tx, user.id).await?;
+        disclosures.persist(&mut tx, self.db.tenant(), user.id).await?;
         tx.commit().await.map_err(storage("record ssn reveal"))?;
         // Also a named log event, so an unusual number of reveals can alert.
         tracing::info!(
@@ -720,8 +729,9 @@ impl ApplicationsService {
         let documents = self.documents(&mut tx, id, user, REASON, &disclosures).await?;
         let application = self.reveal_application(row, user, REASON, &disclosures).await?;
         self.db.audit(&mut tx, Some(user.id), "application_exported", Some(id), None).await?;
-        disclosures.persist(&mut tx, user.id).await?;
+        disclosures.persist(&mut tx, self.db.tenant(), user.id).await?;
         tx.commit().await.map_err(storage("record export"))?;
+        crate::dependency_metrics::business_event("application_exported", "ok");
         tracing::info!(
             event = "application_exported",
             user_id = %user.id,

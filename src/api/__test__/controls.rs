@@ -414,20 +414,45 @@ fn no_secrets_are_hardcoded_in_source() {
             ".env.example sets {unset}"
         );
     }
-    // Two things in the repository look like credentials and are not secrets;
-    // both are local-only and refused or absent in production:
-    // - DEMO_PASSWORD's default, the documented password of the seeded demo
-    //   logins (README). Seeding is refused when APP_ENV=production.
-    // - `minioadmin`, the MinIO image's public default, in the optional
-    //   `observability` profile's telemetry store (generated ForkLaunch
-    //   monitoring configs). That store holds traces, metrics and logs only.
-    assert!(compose.contains("DEMO_PASSWORD: ${DEMO_PASSWORD:-loandesk-demo-2026}"));
+    // The demo sign-in password is generated with the other local secrets
+    // (scripts/demo-secrets.sh); nothing in the repository supplies one.
+    // One thing still looks like a credential and is not a secret: `minioadmin`,
+    // the MinIO image's public default, in the optional `observability`
+    // profile's telemetry store (generated ForkLaunch monitoring configs). That
+    // store holds traces, metrics and logs only and exists only on a laptop.
+    assert!(compose.contains("DEMO_PASSWORD: ${DEMO_PASSWORD:-}"));
+    assert!(read("scripts/demo-secrets.sh").contains("make demo_password"));
+    assert!(
+        read("scripts/demo-env.sh").contains("export DEMO_PASSWORD=\"$(cat $s/demo_password)\"")
+    );
     assert!(read("src/api/config.rs").contains("demo logins would be seeded"));
-    // The public demo copy keeps demo logins but never that password: the
-    // constant in config.rs exists only to refuse it (docs/hosting.md).
+    let configuration = [".yaml", ".yml", ".env", ".example", ".sh", ".py", "Dockerfile"];
+    for (name, text) in application_sources() {
+        if !configuration.iter().any(|kind| name.ends_with(kind)) {
+            continue;
+        }
+        for line in text.lines() {
+            for after in line.split("DEMO_PASSWORD").skip(1) {
+                let Some(value) = after.strip_prefix(['=', ':']) else { continue };
+                assert!(
+                    !value.trim_start().starts_with(|c: char| c.is_ascii_alphanumeric()),
+                    "{name} sets a demo password: `{line}`"
+                );
+            }
+        }
+    }
+    // A hosted copy refuses the password earlier versions published; only its
+    // digest is kept, to recognise it (docs/hosting.md).
     let config = read("src/api/config.rs");
-    assert!(config.contains("pub const PUBLIC_DEMO_PASSWORD: &str = \"loandesk-demo-2026\";"));
-    assert!(config.contains("DEMO_PASSWORD is the public password from this repository"));
+    assert!(config.contains("pub const PUBLISHED_DEMO_PASSWORD_SHA256: &str"));
+    assert!(config.contains("DEMO_PASSWORD is the password this repository once published"));
+    let published = ["loandesk", "demo", "2026"].join("-");
+    for (name, text) in application_sources() {
+        assert!(!text.contains(&published), "{name} still holds the published password");
+    }
+    for doc in ["README.md", "docs/hosting.md", "docs/controls.md", ".env.example"] {
+        assert!(!read(doc).contains(&published), "{doc} still holds the published password");
+    }
     assert!(!compose.contains("HOSTED_DEMO"), "the local stack is never a hosted demo");
     let hosting = read("docs/hosting.md");
     for setting in ["HOSTED_DEMO", "DEMO_PASSWORD", "PUBLIC_ORIGIN", "DATABASE_URL", "S3_BUCKET"] {
@@ -803,6 +828,32 @@ fn security_relevant_events_are_monitored_and_alertable() {
 }
 
 #[test]
+fn business_events_are_counted_and_watched() {
+    // Each domain event is counted where it happens, after its commit, so a
+    // silent drop in activity shows on the dashboard and raises an alert.
+    let metrics = read("src/api/infrastructure/dependency_metrics.rs");
+    assert!(metrics.contains("define_metric(BUSINESS_EVENTS, MetricType::Counter)"));
+    let services = read("src/api/domain/services/applications.rs")
+        + &read("src/api/domain/services/documents.rs");
+    for event in [
+        "\"application_created\", \"ok\"",
+        "\"application_decided\", outcome",
+        "\"application_exported\", \"ok\"",
+        "\"document_uploaded\", \"ok\"",
+        "\"document_downloaded\", \"ok\"",
+    ] {
+        assert!(services.contains(&format!("business_event({event})")), "{event} is not counted");
+    }
+    assert!(
+        read("src/monitoring/grafana-provisioning/dashboards/application-overview.json")
+            .contains("loandesk_business_events_total")
+    );
+    assert!(alerts().iter().any(|(name, severity, block)| name == "LoanDeskNoApplicationActivity"
+        && severity == "ticket"
+        && block.contains("loandesk_business_events_total")));
+}
+
+#[test]
 fn dashboards_are_defined_as_code() {
     let dashboards = files("src/monitoring/grafana-provisioning/dashboards", &[".json"]);
     assert!(dashboards.len() >= 2, "expected the provisioned dashboards");
@@ -867,6 +918,161 @@ fn scheduled_jobs_run_once_not_once_per_instance_and_cannot_overlap() {
     // scripts/verify-lifecycle.py holds the lock from another session and
     // checks that a pass reports `skipped`.
     assert!(read("scripts/verify-lifecycle.py").contains("pg_advisory_lock(4107, 2)"));
+}
+
+/// The functions of a Rust source file (test modules left out), as
+/// (name, body up to the next function).
+fn functions(text: &str) -> Vec<(String, String)> {
+    let code = text.split("#[cfg(test)]").next().unwrap_or(text);
+    let mut found: Vec<(String, String)> = Vec::new();
+    for line in code.lines() {
+        let trimmed = line.trim_start();
+        let declaration = ["pub async fn ", "async fn ", "pub fn ", "fn ", "pub(crate) async fn "]
+            .iter()
+            .find_map(|prefix| trimmed.strip_prefix(prefix));
+        if let Some(rest) = declaration {
+            let name = rest.split(['(', '<']).next().unwrap_or("").to_owned();
+            found.push((name, String::new()));
+        } else if let Some((_, body)) = found.last_mut() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    found
+}
+
+#[test]
+fn changes_to_sensitive_records_write_an_audit_entry_in_the_same_transaction() {
+    // Every function that creates, changes or deletes a row of a table that
+    // holds personal or financial data also writes to the audit trail, in the
+    // same transaction (`Db::audit`, or an INSERT INTO audit_log on the same
+    // connection). The worker and the migration and rotation commands are held
+    // to the same rule as the API.
+    let tables = ["applications", "owners", "documents", "users", "user_mfa"];
+    let mut checked = 0;
+    for dir in ["src/api", "src/extraction"] {
+        for (name, text) in files(dir, &[".rs"]) {
+            if name.contains("/sdk/") || name.contains("__test__") {
+                continue;
+            }
+            for (function, body) in functions(&text) {
+                let writes = tables.iter().any(|table| {
+                    [
+                        format!("UPDATE {table} "),
+                        format!("DELETE FROM {table} "),
+                        format!("INSERT INTO {table} "),
+                    ]
+                    .iter()
+                    .any(|statement| body.contains(statement.as_str()))
+                });
+                if !writes {
+                    continue;
+                }
+                checked += 1;
+                assert!(
+                    body.contains(".audit(")
+                        || body.contains("INSERT INTO audit_log")
+                        || body.contains("audit_sealed(")
+                        || body.contains("audit_records("),
+                    "{name}: `{function}` changes a sensitive table without an audit entry"
+                );
+            }
+        }
+    }
+    assert!(checked >= 20, "checked only {checked} writing functions");
+}
+
+#[test]
+fn there_is_a_defined_way_to_roll_back() {
+    // scripts/rollback.sh redeploys an earlier release only when every
+    // migration since then is additive, and otherwise refuses until the
+    // database has been restored. Its classifier is run here over every
+    // migration: the two that rewrite or drop data must be refused.
+    let script = root().join("scripts/rollback.sh");
+    let mut contract = Vec::new();
+    for (name, _) in files("src/api/migrations", &[".sql"]) {
+        let output = std::process::Command::new("sh")
+            .arg(&script)
+            .arg("--classify")
+            .arg(root().join(&name))
+            .output()
+            .expect("sh runs");
+        assert!(output.status.success(), "rollback.sh --classify failed on {name}");
+        let kind = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        assert!(kind == "additive" || kind == "contract", "{name}: {kind}");
+        if kind == "contract" {
+            contract.push(name.rsplit('/').next().unwrap_or("").to_owned());
+        }
+    }
+    assert_eq!(contract, ["0002_forklaunch.sql", "0019_drop_legacy_plaintext_columns.sql"]);
+    let text = read("scripts/rollback.sh");
+    assert!(text.contains("forklaunch deploy rollback --deployment"));
+    assert!(text.contains("--data-restored"));
+    assert!(read("docs/runbooks/rollback.md").contains("scripts/rollback.sh"));
+}
+
+#[test]
+fn shared_state_is_kept_in_the_database_not_in_process_memory() {
+    // State that another API or worker instance needs (sessions, rate-limit
+    // buckets, the job queue, the schedule's lock) lives in PostgreSQL or
+    // object storage. In-process memory holds only what may differ per
+    // instance: the compiled regexes, the metrics exporter, the per-request
+    // slot, the drain flag, a request's own disclosure buffer.
+    let shapes = [
+        "Mutex<HashMap",
+        "RwLock<HashMap",
+        "Mutex<BTreeMap",
+        "RwLock<BTreeMap",
+        "Mutex<(Instant",
+        "DashMap",
+        "static mut ",
+        "lazy_static!",
+        "thread_local!",
+    ];
+    let allowed_statics = [
+        ("src/shared/src/figures.rs", "static RE: OnceLock<[Regex; 3]>"),
+        (
+            "src/api/infrastructure/dependency_metrics.rs",
+            "static COLLECTOR: OnceLock<OpenTelemetryCollector>",
+        ),
+        ("src/api/api/web.rs", "static WEB: Dir<'_>"),
+        ("src/api/api/transport.rs", "static SLOT: Arc<Slot>"),
+    ];
+    for dir in ["src/api", "src/extraction", "src/shared"] {
+        for (name, text) in files(dir, &[".rs"]) {
+            if name.contains("/sdk/") || name.contains("__test__") {
+                continue;
+            }
+            for shape in shapes {
+                assert!(
+                    !text.contains(shape),
+                    "{name} keeps `{shape}` in process memory; other instances cannot see it"
+                );
+            }
+            for line in text.lines().map(str::trim) {
+                if line.starts_with("static ") || line.starts_with("pub static ") {
+                    assert!(
+                        allowed_statics
+                            .iter()
+                            .any(|(file, item)| *file == name && line.contains(item)),
+                        "{name}: `{line}` is module-level state; keep shared state in the database"
+                    );
+                }
+            }
+        }
+    }
+    // The rate limits, which used to be per-instance memory, are rows in the
+    // shared table, taken in one statement.
+    let limits = read("src/api/api/rate_limit.rs");
+    assert!(limits.contains("INSERT INTO rate_limit_buckets"));
+    assert!(
+        read("src/api/migrations/0020_rate_limit_buckets.sql")
+            .contains("CREATE TABLE rate_limit_buckets")
+    );
+    assert!(read("src/api/domain/services/browser_errors.rs").contains("RateLimiter::new"));
+    // verify-lifecycle.py restarts the API in the middle of a burst and
+    // checks the limit still holds, as it would on a second instance.
+    assert!(read("scripts/verify-lifecycle.py").contains("still refused after the API restarts"));
 }
 
 #[test]
@@ -1027,7 +1233,9 @@ fn every_test_the_controls_page_names_exists() {
             checked += 1;
         } else {
             assert!(
-                tests.contains(&format!("\"{reference}\"")) || migrations.contains(reference),
+                tests.contains(&format!("\"{reference}\""))
+                    || tests.contains(&format!("'{reference}'"))
+                    || migrations.contains(reference),
                 "docs/controls.md names `{reference}`, which is neither a test nor a name in the code"
             );
         }

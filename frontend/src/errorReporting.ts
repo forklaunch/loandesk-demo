@@ -7,10 +7,11 @@
  * services' own errors, where an alert rule watches it.
  *
  * What is sent: the kind of failure, the error class ("TypeError"), the screen
- * with record ids removed, the stack frames (function, script, line) and the
- * build. What is never sent: the error message (messages can quote what
- * someone typed), form contents, or the address bar. The API reduces every
- * field again before logging it.
+ * with record ids removed, the code location of each stack frame (script path,
+ * line and column, nothing else) and the build. What is never sent: the error
+ * message (messages can quote what someone typed), function names, form
+ * contents, or the address bar. The API reduces every field again before
+ * logging it.
  */
 
 declare const __APP_VERSION__: string;
@@ -34,12 +35,21 @@ export function screenName(hash: string): string {
   return "#/" + parts.join("/");
 }
 
-/** Keeps stack frames and drops the first line, which repeats the message. */
+/** Script path, line and column of a frame, e.g. "assets/index-x.js:40:12". */
+const LOCATION = /(?:https?:\/\/[^/\s()]+)?\/((?:[\w.-]+\/)*[\w.-]+\.js):(\d+):(\d+)\)?$/;
+
+/**
+ * Keeps only where each frame is in the code: the script's path on this
+ * site, the line and the column. Everything else in a stack (the message on
+ * the first line, function names, query strings, other hosts' text) is
+ * dropped, so nothing a user typed can travel in a report.
+ */
 export function stackFrames(stack: string | undefined): string {
   return (stack ?? "")
     .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith("at ") || line.includes("@"))
+    .map((line) => LOCATION.exec(line.trim()))
+    .filter((match): match is RegExpExecArray => match !== null)
+    .map(([, path, line, column]) => `${path}:${line}:${column}`)
     .slice(0, 20)
     .join("\n")
     .slice(0, 4000);
@@ -67,11 +77,13 @@ export function reportError(kind: Kind, error: unknown, componentStack?: string 
       credentials: "same-origin",
       keepalive: true,
       signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
-    }).catch(() => {
-      // Reporting is best effort: it must never cause a second error.
+    }).catch((failure: unknown) => {
+      // Reporting is best effort: it must never cause a second report or a
+      // visible error. The failure stays in this browser's console only.
+      console.warn("error report not sent", failure);
     });
-  } catch {
-    // As above.
+  } catch (failure) {
+    console.warn("error report not built", failure);
   }
 }
 

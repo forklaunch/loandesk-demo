@@ -165,6 +165,9 @@ pub struct AccessReviewRecorded {
     #[serde(deserialize_with = "deserialize_required_field")]
     #[serde(rename = "disabled_accounts")]
     pub disabled_accounts: i64,
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "review_id")]
+    pub review_id: String,
     #[serde(with = "::forklaunch_universal_sdk::datetime")]
     #[serde(rename = "reviewed_at")]
     pub reviewed_at: ::forklaunch_universal_sdk::datetime::DateTime<
@@ -173,6 +176,94 @@ pub struct AccessReviewRecorded {
     #[serde(deserialize_with = "deserialize_required_field")]
     #[serde(rename = "stale_accounts")]
     pub stale_accounts: i64,
+    #[serde(flatten)]
+    pub additional_properties: BTreeMap<String, ::serde_json::Value>,
+}
+#[derive(
+    ::std::fmt::Debug,
+    ::std::clone::Clone,
+    ::std::default::Default,
+    ::std::cmp::PartialEq,
+    ::serde::Serialize,
+    ::serde::Deserialize
+)]
+pub struct AccountExport {
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "account")]
+    pub account: AccountRecord,
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "activity")]
+    pub activity: Vec<AuditEntry>,
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "activity_truncated")]
+    pub activity_truncated: bool,
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "applications")]
+    pub applications: Vec<ApplicationLink>,
+    #[serde(with = "::forklaunch_universal_sdk::datetime")]
+    #[serde(rename = "exported_at")]
+    pub exported_at: ::forklaunch_universal_sdk::datetime::DateTime<
+        ::forklaunch_universal_sdk::datetime::Utc,
+    >,
+    #[serde(with = "::forklaunch_universal_sdk::datetime")]
+    #[serde(rename = "open_sessions")]
+    pub open_sessions: Vec<
+        ::forklaunch_universal_sdk::datetime::DateTime<
+            ::forklaunch_universal_sdk::datetime::Utc,
+        >,
+    >,
+    #[serde(flatten)]
+    pub additional_properties: BTreeMap<String, ::serde_json::Value>,
+}
+#[derive(
+    ::std::fmt::Debug,
+    ::std::clone::Clone,
+    ::std::default::Default,
+    ::std::cmp::PartialEq,
+    ::serde::Serialize,
+    ::serde::Deserialize
+)]
+pub struct AccountRecord {
+    #[serde(with = "::forklaunch_universal_sdk::datetime")]
+    #[serde(rename = "created_at")]
+    pub created_at: ::forklaunch_universal_sdk::datetime::DateTime<
+        ::forklaunch_universal_sdk::datetime::Utc,
+    >,
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "email")]
+    pub email: String,
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "full_name")]
+    pub full_name: String,
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "id")]
+    pub id: String,
+    #[serde(with = "::forklaunch_universal_sdk::datetime::optional")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(rename = "last_login_at")]
+    pub last_login_at: Option<
+        Option<
+            ::forklaunch_universal_sdk::datetime::DateTime<
+                ::forklaunch_universal_sdk::datetime::Utc,
+            >,
+        >,
+    >,
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "mfa_enabled")]
+    pub mfa_enabled: bool,
+    #[serde(with = "::forklaunch_universal_sdk::datetime::optional")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(rename = "password_changed_at")]
+    pub password_changed_at: Option<
+        Option<
+            ::forklaunch_universal_sdk::datetime::DateTime<
+                ::forklaunch_universal_sdk::datetime::Utc,
+            >,
+        >,
+    >,
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "role")]
+    pub role: String,
     #[serde(flatten)]
     pub additional_properties: BTreeMap<String, ::serde_json::Value>,
 }
@@ -325,6 +416,27 @@ pub struct ApplicationExport {
     #[serde(deserialize_with = "deserialize_required_field")]
     #[serde(rename = "owners")]
     pub owners: Vec<Owner>,
+    #[serde(flatten)]
+    pub additional_properties: BTreeMap<String, ::serde_json::Value>,
+}
+#[derive(
+    ::std::fmt::Debug,
+    ::std::clone::Clone,
+    ::std::default::Default,
+    ::std::cmp::PartialEq,
+    ::serde::Serialize,
+    ::serde::Deserialize
+)]
+pub struct ApplicationLink {
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "id")]
+    pub id: String,
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "reference")]
+    pub reference: String,
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "relation")]
+    pub relation: String,
     #[serde(flatten)]
     pub additional_properties: BTreeMap<String, ::serde_json::Value>,
 }
@@ -1145,6 +1257,24 @@ pub struct ReadDocumentContentResponseHeaders {
     ::serde::Deserialize
 )]
 #[serde(deny_unknown_fields)]
+pub struct RequestDocumentUploadHeaders {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_field",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    #[serde(rename = "idempotency-key")]
+    pub idempotency_key: Option<RequestDocumentUploadHeadersField0>,
+}
+#[derive(
+    ::std::fmt::Debug,
+    ::std::clone::Clone,
+    ::std::default::Default,
+    ::std::cmp::PartialEq,
+    ::serde::Serialize,
+    ::serde::Deserialize
+)]
+#[serde(deny_unknown_fields)]
 pub struct RequestDocumentUploadParams {
     #[serde(deserialize_with = "deserialize_required_field")]
     #[serde(rename = "id")]
@@ -1279,6 +1409,20 @@ pub struct SearchRequest {
     ::serde::Serialize,
     ::serde::Deserialize
 )]
+#[serde(deny_unknown_fields)]
+pub struct SendDocumentContentParams {
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "id")]
+    pub id: SendDocumentContentParamsField0,
+}
+#[derive(
+    ::std::fmt::Debug,
+    ::std::clone::Clone,
+    ::std::default::Default,
+    ::std::cmp::PartialEq,
+    ::serde::Serialize,
+    ::serde::Deserialize
+)]
 pub struct SessionUser {
     #[serde(deserialize_with = "deserialize_required_field")]
     #[serde(rename = "email")]
@@ -1401,6 +1545,9 @@ pub struct User {
 }
 pub type AccessReviewResponseUsersItem = AccessReviewUsersItem;
 pub type AccessReviewUsersItem = AccessReviewEntry;
+pub type AccountExportAccount = AccountRecord;
+pub type AccountExportActivityItem = AuditEntry;
+pub type AccountExportApplicationsItem = ApplicationLink;
 pub type ApplicationDetailApplication = Application;
 pub type ApplicationDetailApplicationRisk = Risk;
 pub type ApplicationDetailDocumentsItem = Document;
@@ -1427,6 +1574,9 @@ pub type ExportApplicationResponseApplication = ApplicationExportApplication;
 pub type ExportApplicationResponseApplicationRisk = ApplicationExportApplicationRisk;
 pub type ExportApplicationResponseDocumentsItem = ApplicationExportDocumentsItem;
 pub type ExportApplicationResponseOwnersItem = ApplicationExportOwnersItem;
+pub type ExportMyDataResponseAccount = AccountExportAccount;
+pub type ExportMyDataResponseActivityItem = AccountExportActivityItem;
+pub type ExportMyDataResponseApplicationsItem = AccountExportApplicationsItem;
 pub type GetApplicationParamsField0 = String;
 pub type GetApplicationResponseApplication = ApplicationDetailApplication;
 pub type GetApplicationResponseApplicationRisk = ApplicationDetailApplicationRisk;
@@ -1450,6 +1600,7 @@ pub type ListUsersResponseItem = User;
 pub type NewApplicationOwnersItem = NewOwner;
 pub type ReadDocumentContentParamsField0 = String;
 pub type ReportBrowserErrorRequestBody = BrowserErrorReport;
+pub type RequestDocumentUploadHeadersField0 = String;
 pub type RequestDocumentUploadParamsField0 = String;
 pub type RequestDocumentUploadRequestBody = NewDocument;
 pub type RevealOwnerSsnParamsField0 = String;
@@ -1457,6 +1608,7 @@ pub type RevealOwnerSsnParamsField1 = String;
 pub type SearchApplicationsRequestBody = SearchRequest;
 pub type SearchApplicationsResponseItem = Application;
 pub type SearchApplicationsResponseItemRisk = Risk;
+pub type SendDocumentContentParamsField0 = String;
 pub type SetUserRoleParamsField0 = String;
 pub type SetUserRoleRequestBody = SetRole;
 pub type SignInRequestBody = LoginRequest;
@@ -1827,6 +1979,36 @@ pub enum CurrentUserResponses {
     Status503(Box<EndpointFailure>),
 }
 #[derive(Default, Clone, PartialEq, Eq, ::serde::Serialize, ::serde::Deserialize)]
+pub struct ExportMyDataRequest {
+    pub headers: BTreeMap<String, String>,
+}
+impl fmt::Debug for ExportMyDataRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ExportMyDataRequest")
+            .field("params", &"<redacted>")
+            .field("query", &"<redacted>")
+            .field("headers", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+pub enum ExportMyDataResponses {
+    Status200(Box<AccountExport>),
+    Status400(Box<EndpointFailure>),
+    Status401(Box<EndpointFailure>),
+    Status403(Box<EndpointFailure>),
+    Status404(Box<EndpointFailure>),
+    Status408(Box<EndpointFailure>),
+    Status409(Box<EndpointFailure>),
+    Status413(Box<EndpointFailure>),
+    Status415(Box<EndpointFailure>),
+    Status429(Box<EndpointFailure>),
+    Status500(Box<EndpointFailure>),
+    Status502(Box<EndpointFailure>),
+    Status503(Box<EndpointFailure>),
+}
+#[derive(Default, Clone, PartialEq, Eq, ::serde::Serialize, ::serde::Deserialize)]
 pub struct StartTwoFactorEnrolmentRequest {
     pub headers: BTreeMap<String, String>,
 }
@@ -1992,7 +2174,7 @@ pub enum ReportBrowserErrorResponses {
 pub struct RequestDocumentUploadRequest<T = RequestDocumentUploadRequestBody> {
     pub params: RequestDocumentUploadParams,
     pub query: BTreeMap<String, String>,
-    pub headers: BTreeMap<String, String>,
+    pub headers: RequestDocumentUploadHeaders,
     pub body: Option<T>,
 }
 impl<T> Default for RequestDocumentUploadRequest<T> {
@@ -2083,6 +2265,40 @@ impl fmt::Debug for DownloadDocumentRequest {
 #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
 pub enum DownloadDocumentResponses {
     Status200(Box<DownloadGrant>),
+    Status400(Box<EndpointFailure>),
+    Status401(Box<EndpointFailure>),
+    Status403(Box<EndpointFailure>),
+    Status404(Box<EndpointFailure>),
+    Status408(Box<EndpointFailure>),
+    Status409(Box<EndpointFailure>),
+    Status413(Box<EndpointFailure>),
+    Status415(Box<EndpointFailure>),
+    Status429(Box<EndpointFailure>),
+    Status500(Box<EndpointFailure>),
+    Status502(Box<EndpointFailure>),
+    Status503(Box<EndpointFailure>),
+}
+#[derive(Default, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+pub struct SendDocumentContentRequest {
+    pub params: SendDocumentContentParams,
+    pub query: BTreeMap<String, String>,
+    pub headers: BTreeMap<String, String>,
+    pub body: Option<Vec<u8>>,
+}
+impl fmt::Debug for SendDocumentContentRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SendDocumentContentRequest")
+            .field("params", &"<redacted>")
+            .field("query", &"<redacted>")
+            .field("headers", &"<redacted>")
+            .field("has_body", &self.body.is_some())
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+pub enum SendDocumentContentResponses {
+    Status200(Box<DocumentAccepted>),
     Status400(Box<EndpointFailure>),
     Status401(Box<EndpointFailure>),
     Status403(Box<EndpointFailure>),

@@ -98,26 +98,29 @@ fn role_rules_match_the_product() {
 }
 
 #[test]
-fn the_one_hand_written_route_is_restricted_like_the_contract_routes() {
-    // The hosted demo's file upload is not a contract (its controller says
-    // why), so it is not in `routes()`. It calls the same session policy with
-    // this route description: relationship managers only, as for a grant.
-    let upload = api::api::controllers::documents::send_content_route();
+fn every_route_is_a_contract_including_the_hosted_demo_upload() {
+    // The hosted demo's file upload used to be registered on the Axum router
+    // by hand. It is a contract like every other route, so the framework's
+    // access level, session policy, rate limits, media check and body limit
+    // apply to it before the handler runs.
+    let upload = route("Send Document Content");
     assert_eq!(upload.path, "/api/documents/:id/content");
+    assert_eq!(upload.access, AccessLevel::Protected);
     assert_eq!(allowed_roles(&upload), allowed_roles(&route("Request Document Upload")));
     assert_eq!(allowed_roles(&upload), ["relationship_manager"]);
+    assert_eq!(
+        upload.options.body_parser.raw_wire.limit_bytes,
+        usize::try_from(api::config::HOSTED_DEMO_MAX_UPLOAD_BYTES).unwrap()
+    );
+    assert!(api::api::rate_limit::EXPENSIVE_OPERATIONS.contains(&"Send Document Content"));
     // Reading the file back is a contract route on the same path, for the
     // people who may see the application; never admins.
     let read = route("Read Document Content");
     assert_eq!(read.path, upload.path);
     assert_eq!(allowed_roles(&read), ["relationship_manager", "credit_officer"]);
-    // The handler source: policy first, then the expensive-operation limit,
-    // and only then the body.
-    let source = include_str!("../api/controllers/documents.rs");
-    let handler = source.split("pub async fn send_content(").nth(1).expect("send_content");
-    let position = |needle: &str| handler.find(needle).unwrap_or_else(|| panic!("{needle}"));
-    assert!(position(".authorize(") < position("limits.expensive.allow"));
-    assert!(position("limits.expensive.allow") < position("to_bytes("));
+    // Nothing is mounted beside the contract router.
+    let mounted = include_str!("../api/routes/mod.rs");
+    assert!(!mounted.contains(".route("), "a route is registered outside the contracts");
 }
 
 #[test]
@@ -274,6 +277,11 @@ fn unknown_fields_in_requests_are_rejected() {
     let mut bodies = 0;
     for route in routes() {
         let Some(schema) = request_schema(&route) else { continue };
+        if schema["type"] == "string" {
+            // A file (the hosted demo's PDF upload), not a structure of fields.
+            assert_eq!(route.name, "Send Document Content");
+            continue;
+        }
         let mut found = Vec::new();
         objects(&schema, String::new(), &mut found);
         assert!(!found.is_empty(), "{} has a body without declared fields", route.name);
@@ -472,6 +480,21 @@ fn a_person_s_data_can_be_exported_in_a_machine_readable_format() {
     {
         assert!(schema.contains(&format!("\"{field}\"")), "the export lost `{field}`");
     }
+    // A staff member's own data, for every signed-in person: no path id, so
+    // it can only ever be the caller's; audited (`account_exported`).
+    let mine = route("Export My Data");
+    assert_eq!(mine.method.as_str(), "GET");
+    assert_eq!(mine.access, AccessLevel::Authenticated);
+    assert!(mine.request.params.is_empty(), "no user id in the path: it is the caller's");
+    let schema = success_schemas(&mine);
+    for field in ["account", "open_sessions", "applications", "activity", "activity_truncated"] {
+        assert!(schema.contains(&format!("\"{field}\"")), "the own-data export lost `{field}`");
+    }
+    for absent in ["password_hash", "secret_ciphertext", "\"ssn\"", "ssn_last4"] {
+        assert!(!schema.contains(absent), "the own-data export includes {absent}");
+    }
+    assert!(api::api::rate_limit::EXPENSIVE_OPERATIONS.contains(&"Export My Data"));
+    assert!(include_str!("../domain/services/auth.rs").contains("\"account_exported\""));
 }
 
 #[test]

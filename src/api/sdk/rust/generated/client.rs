@@ -1720,6 +1720,158 @@ impl Client {
     }
     /// Construct a transport request.
     #[must_use]
+    pub fn export_my_data_request(&self, input: ExportMyDataRequest) -> SdkRequest {
+        let path = runtime::path_with_params(
+            "/api/auth/me/export",
+            &::std::collections::BTreeMap::new(),
+        );
+        SdkRequest {
+            method: "GET",
+            url: format!("{}{}", self.runtime.base_url(), path),
+            query: ::std::collections::BTreeMap::new(),
+            headers: input.headers,
+            body: None,
+            body_bytes: None,
+            multipart: None,
+            content_type: "application/json",
+        }
+    }
+    /// Invoke this operation without request parameters or a body.
+    pub async fn export_my_data(&self) -> Result<ExportMyDataResponses, SdkError> {
+        self.export_my_data_with_options(ExportMyDataRequest::default()).await
+    }
+    /// Invoke this operation with per-request transport headers.
+    pub async fn export_my_data_with_options(
+        &self,
+        input: ExportMyDataRequest,
+    ) -> Result<ExportMyDataResponses, SdkError> {
+        let request = self.export_my_data_request(input);
+        let response = self.runtime.execute(request).await?;
+        let status = response.status().as_u16();
+        let _content_type = runtime::response_content_type(&response)?;
+        match status {
+            200 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::EXPORT_MY_DATA_STATUS200_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status200(body))
+            }
+            400 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status400(body))
+            }
+            401 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status401(body))
+            }
+            403 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status403(body))
+            }
+            404 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status404(body))
+            }
+            408 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status408(body))
+            }
+            409 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status409(body))
+            }
+            413 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status413(body))
+            }
+            415 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status415(body))
+            }
+            429 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status429(body))
+            }
+            500 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status500(body))
+            }
+            502 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status502(body))
+            }
+            503 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(ExportMyDataResponses::Status503(body))
+            }
+            _ => Err(SdkError::Contract("undeclared response status or content type")),
+        }
+    }
+    /// Construct a transport request.
+    #[must_use]
     pub fn start_two_factor_enrolment_request(
         &self,
         input: StartTwoFactorEnrolmentRequest,
@@ -2468,7 +2620,7 @@ impl Client {
             method: "POST",
             url: format!("{}{}", self.runtime.base_url(), path),
             query: input.query,
-            headers: input.headers,
+            headers: runtime::request_fields(&input.headers)?,
             body: input.body,
             body_bytes: None,
             multipart: None,
@@ -2902,6 +3054,157 @@ impl Client {
                     )
                     .await?;
                 Ok(DownloadDocumentResponses::Status503(body))
+            }
+            _ => Err(SdkError::Contract("undeclared response status or content type")),
+        }
+    }
+    /// Construct a transport request.
+    pub fn send_document_content_request(
+        &self,
+        input: SendDocumentContentRequest,
+    ) -> Result<SdkRequest, serde_json::Error> {
+        let path = runtime::path_with_params(
+            "/api/documents/:id/content",
+            &runtime::request_fields(&input.params)?,
+        );
+        Ok(SdkRequest {
+            method: "PUT",
+            url: format!("{}{}", self.runtime.base_url(), path),
+            query: input.query,
+            headers: input.headers,
+            body: None,
+            body_bytes: input.body,
+            multipart: None,
+            content_type: "application/pdf",
+        })
+    }
+    pub async fn send_document_content(
+        &self,
+        input: SendDocumentContentRequest,
+    ) -> Result<SendDocumentContentResponses, SdkError> {
+        let request = self
+            .send_document_content_request(input)
+            .map_err(SdkError::Encode)?;
+        let response = self.runtime.execute(request).await?;
+        let status = response.status().as_u16();
+        let _content_type = runtime::response_content_type(&response)?;
+        match status {
+            200 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::COMPLETE_DOCUMENT_UPLOAD_STATUS200_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status200(body))
+            }
+            400 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status400(body))
+            }
+            401 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status401(body))
+            }
+            403 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status403(body))
+            }
+            404 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status404(body))
+            }
+            408 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status408(body))
+            }
+            409 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status409(body))
+            }
+            413 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status413(body))
+            }
+            415 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status415(body))
+            }
+            429 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status429(body))
+            }
+            500 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status500(body))
+            }
+            502 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status502(body))
+            }
+            503 if _content_type == "application/json" => {
+                let body = runtime::decode_json_response(
+                        response,
+                        schemas::LIST_APPLICATIONS_STATUS400_BODY,
+                        None,
+                    )
+                    .await?;
+                Ok(SendDocumentContentResponses::Status503(body))
             }
             _ => Err(SdkError::Contract("undeclared response status or content type")),
         }

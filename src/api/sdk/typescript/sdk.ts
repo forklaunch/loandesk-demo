@@ -37,11 +37,38 @@ export type AccessReviewEntry = {
 export type AccessReviewRecorded = {
   accounts: number;
   disabled_accounts: number;
+  review_id: string;
   reviewed_at: Date;
   stale_accounts: number
 };
 
 export type AccessReviewUsersItem = AccessReviewEntry;
+
+export type AccountExport = {
+  account: AccountRecord;
+  activity: Array<AuditEntry>;
+  activity_truncated: boolean;
+  applications: Array<ApplicationLink>;
+  exported_at: Date;
+  open_sessions: Array<Date>
+};
+
+export type AccountExportAccount = AccountRecord;
+
+export type AccountExportActivityItem = AuditEntry;
+
+export type AccountExportApplicationsItem = ApplicationLink;
+
+export type AccountRecord = {
+  created_at: Date;
+  email: string;
+  full_name: string;
+  id: string;
+  last_login_at?: Date | null;
+  mfa_enabled: boolean;
+  password_changed_at?: Date | null;
+  role: string
+};
 
 export type ApiApiAccessReviewResponseUsersItem = AccessReviewUsersItem;
 
@@ -54,6 +81,12 @@ export type ApiApiExportApplicationResponseApplicationRisk = ApplicationExportAp
 export type ApiApiExportApplicationResponseDocumentsItem = ApplicationExportDocumentsItem;
 
 export type ApiApiExportApplicationResponseOwnersItem = ApplicationExportOwnersItem;
+
+export type ApiApiExportMyDataResponseAccount = AccountExportAccount;
+
+export type ApiApiExportMyDataResponseActivityItem = AccountExportActivityItem;
+
+export type ApiApiExportMyDataResponseApplicationsItem = AccountExportApplicationsItem;
 
 export type ApiApiGetApplicationResponseApplication = ApplicationDetailApplication;
 
@@ -136,6 +169,12 @@ export type ApplicationExportApplicationRisk = Risk;
 export type ApplicationExportDocumentsItem = Document;
 
 export type ApplicationExportOwnersItem = Owner;
+
+export type ApplicationLink = {
+  id: string;
+  reference: string;
+  relation: string
+};
 
 export type AuditEntry = {
   action: string;
@@ -563,6 +602,27 @@ export type CurrentUserResponse =
     >
   | ForkLaunchSdkResponse<Omit<ForkLaunchErrorResponses, 200 | 400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 429 | 500 | 502 | 503>>;
 
+export type ExportMyDataRequest = ForkLaunchSdkRequest<
+  never,
+  never,
+  never,
+  ForkLaunchHeaders
+>;
+
+export type ExportMyDataResponse =
+  | {
+      code: 200;
+      status: 200;
+      contentType: 'application/json';
+      response: AccountExport;
+    }
+  | ForkLaunchSdkResponse<
+      Record<400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 429 | 500 | 502 | 503, EndpointFailure>,
+      never,
+      Record<number, 'application/json'>
+    >
+  | ForkLaunchSdkResponse<Omit<ForkLaunchErrorResponses, 200 | 400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 429 | 500 | 502 | 503>>;
+
 export type StartTwoFactorEnrolmentRequest = ForkLaunchSdkRequest<
   never,
   never,
@@ -653,7 +713,9 @@ export type RequestDocumentUploadRequest = ForkLaunchSdkRequest<
   },
   never,
   NewDocument,
-  ForkLaunchHeaders
+  {
+    "idempotency-key"?: string
+  } & ForkLaunchHeaders
 >;
 
 export type RequestDocumentUploadResponse =
@@ -708,6 +770,29 @@ export type DownloadDocumentResponse =
       status: 200;
       contentType: 'application/json';
       response: DownloadGrant;
+    }
+  | ForkLaunchSdkResponse<
+      Record<400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 429 | 500 | 502 | 503, EndpointFailure>,
+      never,
+      Record<number, 'application/json'>
+    >
+  | ForkLaunchSdkResponse<Omit<ForkLaunchErrorResponses, 200 | 400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 429 | 500 | 502 | 503>>;
+
+export type SendDocumentContentRequest = ForkLaunchSdkRequest<
+  {
+    "id": string
+  },
+  never,
+  Uint8Array | ArrayBuffer | Blob,
+  ForkLaunchHeaders
+>;
+
+export type SendDocumentContentResponse =
+  | {
+      code: 200;
+      status: 200;
+      contentType: 'application/json';
+      response: DocumentAccepted;
     }
   | ForkLaunchSdkResponse<
       Record<400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 429 | 500 | 502 | 503, EndpointFailure>,
@@ -1024,6 +1109,7 @@ export type ApiSdkClient = {
     signIn: (input: SignInRequest) => Promise<SignInResponse>;
     signOut: (input?: SignOutRequest) => Promise<SignOutResponse>;
     currentUser: (input?: CurrentUserRequest) => Promise<CurrentUserResponse>;
+    exportMyData: (input?: ExportMyDataRequest) => Promise<ExportMyDataResponse>;
     startTwoFactorEnrolment: (input?: StartTwoFactorEnrolmentRequest) => Promise<StartTwoFactorEnrolmentResponse>;
     confirmTwoFactorEnrolment: (input: ConfirmTwoFactorEnrolmentRequest) => Promise<ConfirmTwoFactorEnrolmentResponse>;
     changePassword: (input: ChangePasswordRequest) => Promise<ChangePasswordResponse>;
@@ -1031,6 +1117,7 @@ export type ApiSdkClient = {
     requestDocumentUpload: (input: RequestDocumentUploadRequest) => Promise<RequestDocumentUploadResponse>;
     completeDocumentUpload: (input: CompleteDocumentUploadRequest) => Promise<CompleteDocumentUploadResponse>;
     downloadDocument: (input: DownloadDocumentRequest) => Promise<DownloadDocumentResponse>;
+    sendDocumentContent: (input: SendDocumentContentRequest) => Promise<SendDocumentContentResponse>;
     readDocumentContent: (input: ReadDocumentContentRequest) => Promise<ReadDocumentContentResponse>;
     getReadiness: (input?: GetReadinessRequest) => Promise<GetReadinessResponse>;
     getLiveness: (input?: GetLivenessRequest) => Promise<GetLivenessResponse>;

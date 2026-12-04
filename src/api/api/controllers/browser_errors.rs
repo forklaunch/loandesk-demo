@@ -12,7 +12,7 @@ pub async fn report(
     input: BrowserErrorReport,
 ) -> Result<OkBody, EndpointError> {
     // Always the same answer: a browser learns nothing about what was kept.
-    state.browser_errors.record(&user, &input);
+    state.browser_errors.record(&user, &input).await;
     Ok(OkBody { ok: true })
 }
 

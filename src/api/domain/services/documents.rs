@@ -89,8 +89,11 @@ impl DocumentsService {
         user: &CurrentUser,
         application: &str,
         body: NewDocument,
+        idempotency_key: Option<String>,
     ) -> Result<UploadGrant> {
         let application = Uuid::parse_str(application).map_err(|_| AppError::NotFound)?;
+        let idempotency_key =
+            idempotency_key.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty());
         if !DOC_TYPES.contains(&body.doc_type.as_str()) {
             return Err(bad("Choose a document type"));
         }
@@ -115,21 +118,50 @@ impl DocumentsService {
         if app.status != "submitted" {
             return Err(AppError::Conflict("This application has already been decided".into()));
         }
-        // Grants that were never used do not count against the limit.
-        sqlx::query(
-            "DELETE FROM documents WHERE application_id = $1 AND status = 'uploading'
-             AND uploaded_at < now() - interval '1 hour'",
+        // A retried request with the same Idempotency-Key gets the grant it
+        // was given the first time, not a second document.
+        if let Some(key) = &idempotency_key {
+            let earlier = sqlx::query(
+                "SELECT id, storage_key, status, application_id FROM documents
+                  WHERE tenant_id = $1 AND uploaded_by = $2 AND idempotency_key = $3",
+            )
+            .bind(self.db.tenant().to_string())
+            .bind(user.id)
+            .bind(key)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage("look up earlier upload"))?;
+            if let Some(row) = earlier {
+                if row.get::<Uuid, _>("application_id") != application {
+                    return Err(AppError::Conflict(
+                        "This Idempotency-Key was already used for another application".into(),
+                    ));
+                }
+                if row.get::<String, _>("status") != "uploading" {
+                    return Err(AppError::Conflict(
+                        "This upload has already been completed".into(),
+                    ));
+                }
+                let id: Uuid = row.get("id");
+                let grant = self.grant(id, &row.get::<String, _>("storage_key")).await?;
+                tx.commit().await.map_err(storage("look up earlier upload"))?;
+                return Ok(grant);
+            }
+        }
+        // Grants that were never used do not count against the limit. They
+        // are not deleted here: the worker's scheduled job removes them with
+        // whatever reached object storage and an audit entry for each
+        // (`Lifecycle::remove_unfinished_uploads`).
+        let existing: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM documents
+              WHERE tenant_id = $2 AND application_id = $1
+                AND NOT (status = 'uploading' AND uploaded_at < now() - interval '1 hour')",
         )
         .bind(application)
-        .execute(&mut *tx)
+        .bind(self.db.tenant().to_string())
+        .fetch_one(&mut *tx)
         .await
-        .map_err(storage("clear unused upload grants"))?;
-        let existing: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM documents WHERE application_id = $1")
-                .bind(application)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(storage("count documents"))?;
+        .map_err(storage("count documents"))?;
         if existing >= MAX_DOCUMENTS_PER_APPLICATION {
             return Err(bad(format!(
                 "An application can have at most {MAX_DOCUMENTS_PER_APPLICATION} documents"
@@ -139,10 +171,13 @@ impl DocumentsService {
         let id = Uuid::new_v4();
         let key = document_key(self.db.tenant(), application, id);
         let sealed_name = self.db.seal(&self.db.members.filename, id, &filename)?;
-        sqlx::query(
+        let inserted = sqlx::query(
             "INSERT INTO documents (id, application_id, doc_type, filename_ciphertext, size_bytes,
-                                    storage_key, classification, uploaded_by, status, request_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'uploading', $9)",
+                                    storage_key, classification, uploaded_by, status, request_id,
+                                    tenant_id, idempotency_key)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'uploading', $9, $10, $11)
+             ON CONFLICT (tenant_id, uploaded_by, idempotency_key) WHERE idempotency_key IS NOT NULL
+             DO NOTHING",
         )
         .bind(id)
         .bind(application)
@@ -153,17 +188,33 @@ impl DocumentsService {
         .bind(DOCUMENT_CLASSIFICATION)
         .bind(user.id)
         .bind(transport::request_id())
+        .bind(self.db.tenant().to_string())
+        .bind(&idempotency_key)
         .execute(&mut *tx)
         .await
-        .map_err(storage("record document"))?;
+        .map_err(storage("record document"))?
+        .rows_affected();
+        if inserted == 0 {
+            // Two requests with the same key raced; the other one created it.
+            return Err(AppError::Conflict(
+                "This upload is already being prepared. Try again in a moment.".into(),
+            ));
+        }
+        let grant = self.grant(id, &key).await?;
+        self.db.audit(&mut tx, Some(user.id), "document_upload_started", Some(id), None).await?;
+        tx.commit().await.map_err(storage("record document"))?;
+        Ok(grant)
+    }
+
+    /// Where to send the file for document `id`: a fresh short-lived storage
+    /// grant, or the API's own route where files travel through the API.
+    async fn grant(&self, id: Uuid, key: &str) -> Result<UploadGrant> {
         let (url, fields) = if self.through_api {
             (format!("/api/documents/{id}/content"), std::collections::BTreeMap::new())
         } else {
-            let target = self.store.upload_target(&key).await?;
+            let target = self.store.upload_target(key).await?;
             (target.url, target.fields)
         };
-        self.db.audit(&mut tx, Some(user.id), "document_upload_started", Some(id), None).await?;
-        tx.commit().await.map_err(storage("record document"))?;
         Ok(UploadGrant {
             id: id.to_string(),
             url,
@@ -285,6 +336,7 @@ impl DocumentsService {
         self.queue.enqueue(&mut tx, document, application).await?;
         self.db.audit(&mut tx, Some(user.id), "document_uploaded", Some(document), None).await?;
         tx.commit().await.map_err(storage("accept document"))?;
+        crate::dependency_metrics::business_event("document_uploaded", "ok");
         tracing::info!(
             event = "document_uploaded",
             document = %document,
@@ -330,8 +382,9 @@ impl DocumentsService {
             .await?;
         let url = self.store.download_url(&row.get::<String, _>("storage_key"), &filename).await?;
         self.db.audit(&mut tx, Some(user.id), "document_downloaded", Some(document), None).await?;
-        disclosures.persist(&mut tx, user.id).await?;
+        disclosures.persist(&mut tx, self.db.tenant(), user.id).await?;
         tx.commit().await.map_err(storage("record download"))?;
+        crate::dependency_metrics::business_event("document_downloaded", "ok");
         tracing::info!(
             event = "document_downloaded",
             user_id = %user.id,
@@ -371,6 +424,7 @@ impl DocumentsService {
             .ok_or(AppError::NotFound)?;
         self.db.audit(&mut tx, Some(user.id), "document_downloaded", Some(document), None).await?;
         tx.commit().await.map_err(storage("record download"))?;
+        crate::dependency_metrics::business_event("document_downloaded", "ok");
         tracing::info!(
             event = "document_downloaded",
             user_id = %user.id,

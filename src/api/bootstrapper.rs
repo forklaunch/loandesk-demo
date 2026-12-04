@@ -1,20 +1,11 @@
 //! Process configuration, resource registration and startup under the framework lifecycle.
 use crate::{config::ServiceConfig, domain::services::version, registrations, seed, server};
 use forklaunch_axum::native::{self, ApplicationResult, Shutdown};
-use std::{env, path::PathBuf};
+use std::env;
 use tokio::net::TcpListener;
 
 pub async fn run() -> ApplicationResult {
-    // `api gen-samples <dir>` writes the sample PDFs and exits; it needs no configuration.
     let arguments: Vec<_> = env::args().skip(1).collect();
-    if arguments.first().map(String::as_str) == Some("gen-samples") {
-        let dir = PathBuf::from(arguments.get(1).ok_or("usage: gen-samples <dir>")?);
-        for (name, bytes) in shared::pdfgen::sample_documents() {
-            std::fs::write(dir.join(name), bytes)?;
-            println!("wrote {name}");
-        }
-        return Ok(());
-    }
     // Starts structured JSON logging and, when OTEL_EXPORTER_OTLP_ENDPOINT is
     // set, OTLP export of traces, metrics and logs; flushes them on exit.
     native::run_application(
@@ -46,7 +37,7 @@ async fn start(arguments: Vec<String>) -> ApplicationResult {
         return Ok(crate::persistence::rotation::run().await?);
     }
     if !arguments.is_empty() {
-        return Err("Expected no arguments, --migrate, --rotate-keys or gen-samples <dir>".into());
+        return Err("Expected no arguments, --migrate or --rotate-keys".into());
     }
     let mut config = ServiceConfig::from_env()?;
     config.validate()?;

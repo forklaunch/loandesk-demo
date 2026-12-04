@@ -252,6 +252,17 @@ groups:
           summary: More than one dependency call in five seconds is failing
           runbook: docs/runbooks/failures.md#api-errors
 
+  - name: loandesk-business   # PromQL, over loandesk.business.events (src/api/infrastructure/dependency_metrics.rs)
+    rules:
+      - alert: LoanDeskNoApplicationActivity
+        expr: |
+          (sum(increase(loandesk_business_events_total{event=~"application_created|application_decided|document_uploaded"}[72h])) or vector(0)) == 0
+        for: 1h
+        labels: { severity: ticket }
+        annotations:
+          summary: No application was created or decided and no document was uploaded for three days; check that sign-in, the API and the front end work
+          runbook: docs/runbooks/failures.md#no-application-activity
+
   - name: loandesk-browser-errors   # Loki ruler (LogQL)
     rules:
       - alert: LoanDeskBrowserErrors

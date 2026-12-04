@@ -10,7 +10,9 @@
 //!    entry in the audit trail, written in the same transaction as the delete.
 //! 2. **Unfinished uploads.** Upload grants that were never confirmed are
 //!    removed together with whatever reached object storage.
-//! 3. **Expired sessions** are deleted.
+//! 3. **Expired sessions** are deleted, and so are rate-limit buckets nobody
+//!    has used for ten minutes (a bucket is full again after one, so removing
+//!    it changes no one's allowance; it only keeps the table small).
 //! 4. **Stale accounts.** Accounts unused for `ACCESS_STALE_DAYS` are disabled
 //!    and their sessions ended (or only reported, with
 //!    `ACCESS_STALE_ACTION=flag`). The last usable admin is never disabled.
@@ -191,6 +193,7 @@ pub struct Report {
     pub files_deleted: u64,
     pub unfinished_uploads_removed: u64,
     pub sessions_removed: u64,
+    pub rate_limit_buckets_removed: u64,
     pub stale_accounts: u64,
     pub accounts_disabled: u64,
     pub access_review_overdue: bool,
@@ -207,6 +210,7 @@ impl Report {
             "files_deleted": self.files_deleted,
             "unfinished_uploads_removed": self.unfinished_uploads_removed,
             "sessions_removed": self.sessions_removed,
+            "rate_limit_buckets_removed": self.rate_limit_buckets_removed,
             "stale_accounts": self.stale_accounts,
             "accounts_disabled": self.accounts_disabled,
             "access_review_overdue": self.access_review_overdue,
@@ -317,21 +321,28 @@ impl Lifecycle {
         if ids.is_empty() {
             return Ok((0, 0, 0));
         }
-        let documents = sqlx::query(
-            "SELECT application_id, storage_key FROM documents WHERE application_id = ANY($1)",
+        // The files to delete, and each application's document count from the
+        // database (GROUP BY), for the audit entries.
+        let files: Vec<String> =
+            sqlx::query_scalar("SELECT storage_key FROM documents WHERE application_id = ANY($1)")
+                .bind(&ids)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(failed("select documents of expired applications"))?;
+        let counts: std::collections::HashMap<Uuid, i64> = sqlx::query_as(
+            "SELECT application_id, count(*) FROM documents
+              WHERE application_id = ANY($1) GROUP BY application_id",
         )
         .bind(&ids)
         .fetch_all(&mut *tx)
         .await
-        .map_err(failed("select documents of expired applications"))?;
-        let files: Vec<String> = documents.iter().map(|row| row.get("storage_key")).collect();
+        .map_err(failed("count documents of expired applications"))?
+        .into_iter()
+        .collect();
         let details: Vec<String> = ids
             .iter()
             .map(|id| {
-                let count = documents
-                    .iter()
-                    .filter(|row| row.get::<Uuid, _>("application_id") == *id)
-                    .count();
+                let count = counts.get(id).copied().unwrap_or(0);
                 format!("retention={} days={days} documents={count}", kind.rule())
             })
             .collect();
@@ -345,18 +356,19 @@ impl Lifecycle {
             .rows_affected();
         // Who (the scheduled job: no user), what, which record, when, and why.
         sqlx::query(
-            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id)
-             SELECT NULL, 'application_purged', purged.id, purged.detail, $3
+            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+             SELECT NULL, 'application_purged', purged.id, purged.detail, $3, $4
              FROM unnest($1::uuid[], $2::text[]) AS purged(id, detail)",
         )
         .bind(&ids)
         .bind(&details)
         .bind(ACTOR)
+        .bind(self.tenant.id())
         .execute(&mut *tx)
         .await
         .map_err(failed("write purge audit entries"))?;
         tx.commit().await.map_err(failed("commit purge"))?;
-        Ok((purged, documents.len() as u64, files_deleted))
+        Ok((purged, files.len() as u64, files_deleted))
     }
 
     async fn purge(&self, kind: Expired, days: i32, totals: &mut Report) -> Result<(), StepFailed> {
@@ -413,11 +425,12 @@ impl Lifecycle {
                 .map_err(failed("delete unfinished uploads"))?
                 .rows_affected();
             sqlx::query(
-                "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id)
-                 SELECT NULL, 'document_upload_expired', id, NULL, $2 FROM unnest($1::uuid[]) AS id",
+                "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+                 SELECT NULL, 'document_upload_expired', id, NULL, $2, $3 FROM unnest($1::uuid[]) AS id",
             )
             .bind(&ids)
             .bind(ACTOR)
+            .bind(self.tenant.id())
             .execute(&mut *tx)
             .await
             .map_err(failed("write upload clean-up audit entries"))?;
@@ -428,15 +441,55 @@ impl Lifecycle {
     }
 
     async fn remove_expired_sessions(&self, totals: &mut Report) -> Result<(), StepFailed> {
-        let mut tx = begin_tenant_transaction(&self.pool, &self.tenant)
-            .await
-            .map_err(failed("begin session clean-up"))?;
-        totals.sessions_removed = sqlx::query("DELETE FROM sessions WHERE expires_at < now()")
+        // Bounded batches, each committed on its own, so a large backlog never
+        // holds one long transaction or lock.
+        for _ in 0..MAX_BATCHES {
+            let mut tx = begin_tenant_transaction(&self.pool, &self.tenant)
+                .await
+                .map_err(failed("begin session clean-up"))?;
+            let removed = sqlx::query(
+                "DELETE FROM sessions WHERE token_hash IN (
+                     SELECT token_hash FROM sessions WHERE tenant_id = $1 AND expires_at < now()
+                     LIMIT $2 FOR UPDATE SKIP LOCKED)",
+            )
+            .bind(self.tenant.id())
+            .bind(self.config.batch_size)
             .execute(&mut *tx)
             .await
             .map_err(failed("delete expired sessions"))?
             .rows_affected();
-        tx.commit().await.map_err(failed("commit session clean-up"))?;
+            tx.commit().await.map_err(failed("commit session clean-up"))?;
+            totals.sessions_removed += removed;
+            if removed < u64::try_from(self.config.batch_size).unwrap_or(u64::MAX) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    async fn remove_idle_rate_limit_buckets(&self, totals: &mut Report) -> Result<(), StepFailed> {
+        for _ in 0..MAX_BATCHES {
+            let mut tx = begin_tenant_transaction(&self.pool, &self.tenant)
+                .await
+                .map_err(failed("begin rate-limit clean-up"))?;
+            let removed = sqlx::query(
+                "DELETE FROM rate_limit_buckets WHERE (tenant_id, limiter, caller) IN (
+                     SELECT tenant_id, limiter, caller FROM rate_limit_buckets
+                      WHERE tenant_id = $1 AND updated_at < now() - interval '10 minutes'
+                      LIMIT $2 FOR UPDATE SKIP LOCKED)",
+            )
+            .bind(self.tenant.id())
+            .bind(self.config.batch_size)
+            .execute(&mut *tx)
+            .await
+            .map_err(failed("delete idle rate-limit buckets"))?
+            .rows_affected();
+            tx.commit().await.map_err(failed("commit rate-limit clean-up"))?;
+            totals.rate_limit_buckets_removed += removed;
+            if removed < u64::try_from(self.config.batch_size).unwrap_or(u64::MAX) {
+                break;
+            }
+        }
         Ok(())
     }
 
@@ -512,11 +565,12 @@ impl Lifecycle {
             .await
             .map_err(failed("end sessions of stale accounts"))?;
         sqlx::query(
-            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id)
-             SELECT NULL, 'user_disabled', id, 'inactive', $2 FROM unnest($1::uuid[]) AS id",
+            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+             SELECT NULL, 'user_disabled', id, 'inactive', $2, $3 FROM unnest($1::uuid[]) AS id",
         )
         .bind(&disable)
         .bind(ACTOR)
+        .bind(self.tenant.id())
         .execute(&mut *tx)
         .await
         .map_err(failed("write stale account audit entries"))?;
@@ -604,6 +658,7 @@ impl Lifecycle {
             self.purge(Expired::Undecided, config.undecided_application_days, &mut totals).await,
             self.remove_unfinished_uploads(&mut totals).await,
             self.remove_expired_sessions(&mut totals).await,
+            self.remove_idle_rate_limit_buckets(&mut totals).await,
             self.review_stale_accounts(&mut totals).await,
             self.remind(&mut totals).await,
         ];
@@ -624,6 +679,7 @@ impl Lifecycle {
             files_deleted = totals.files_deleted,
             unfinished_uploads_removed = totals.unfinished_uploads_removed,
             sessions_removed = totals.sessions_removed,
+            rate_limit_buckets_removed = totals.rate_limit_buckets_removed,
             stale_accounts = totals.stale_accounts,
             accounts_disabled = totals.accounts_disabled,
             access_review_overdue = totals.access_review_overdue,

@@ -125,10 +125,13 @@ fn csv_values(value: &str) -> Vec<String> {
     value.split(',').map(str::trim).filter(|part| !part.is_empty()).map(str::to_string).collect()
 }
 
-/// The demo sign-in password in this public repository (the Compose default
-/// for `DEMO_PASSWORD`, printed in the README). Fine on a laptop; a copy that
-/// is reachable from the internet must never accept it.
-pub const PUBLIC_DEMO_PASSWORD: &str = "loandesk-demo-2026";
+/// SHA-256 of the demo sign-in password that earlier versions of this
+/// repository published (README, Compose default). Local stacks now generate
+/// their own (`scripts/demo-secrets.sh`). Anyone can still read the old one in
+/// the history, so a copy reachable from the internet refuses it; only its
+/// digest is kept here, to recognise it.
+pub const PUBLISHED_DEMO_PASSWORD_SHA256: &str =
+    "9b84e7f2b036fc460eee8e18c438c68b568869a1480816cc2c1800f79fb56685";
 
 /// Largest PDF the hosted demo accepts. Its files travel through the API, and
 /// the gateway in front of it refuses request bodies above about 4.5 MB.
@@ -139,16 +142,24 @@ pub const HOSTED_DEMO_MAX_UPLOAD_BYTES: u64 = 4 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DemoPassword {
     Unset,
-    /// [`PUBLIC_DEMO_PASSWORD`].
-    PublicDefault,
+    /// The password this repository once published
+    /// ([`PUBLISHED_DEMO_PASSWORD_SHA256`]).
+    Published,
     Supplied,
 }
 
 impl DemoPassword {
     fn of(value: Option<&str>) -> Self {
+        Self::classify(value, PUBLISHED_DEMO_PASSWORD_SHA256)
+    }
+
+    fn classify(value: Option<&str>, published_sha256: &str) -> Self {
+        use sha2::{Digest, Sha256};
         match value {
             None | Some("") => Self::Unset,
-            Some(PUBLIC_DEMO_PASSWORD) => Self::PublicDefault,
+            Some(value) if hex::encode(Sha256::digest(value.as_bytes())) == published_sha256 => {
+                Self::Published
+            }
             Some(_) => Self::Supplied,
         }
     }
@@ -203,10 +214,25 @@ fn flag(name: &str) -> Result<Option<bool>> {
     }
 }
 
+/// Whether this process runs as production. `APP_ENV=production` says so
+/// explicitly; so does `NODE_ENV=production`, which the ForkLaunch platform
+/// sets for every deployed service, unless the deployment is the hosted demo
+/// (`HOSTED_DEMO=true`), which has its own, equally strict, checks. A
+/// deployment that forgets `APP_ENV` is therefore still production: nothing
+/// a laptop allows (demo seeding, generated secrets, API docs, insecure
+/// cookies, plaintext connections) can reach it by omission.
+pub fn production_mode(app_env: Option<&str>, node_env: Option<&str>, hosted_demo: bool) -> bool {
+    app_env == Some("production") || (node_env == Some("production") && !hosted_demo)
+}
+
 impl Settings {
     pub fn from_env() -> Result<Self> {
-        let production = config::optional::<String>("APP_ENV")?.as_deref() == Some("production");
         let hosted_demo = flag("HOSTED_DEMO")?.unwrap_or(false);
+        let production = production_mode(
+            config::optional::<String>("APP_ENV")?.as_deref(),
+            config::optional::<String>("NODE_ENV")?.as_deref(),
+            hosted_demo,
+        );
         Ok(Self {
             production,
             hosted_demo,
@@ -280,12 +306,12 @@ impl Settings {
             return refuse("demo logins would be seeded (unset SEED_DEMO_DATA)");
         }
         if self.hosted_demo {
-            // The repository's demo password is public. A hosted copy is given
-            // its own, and nothing falls back to the public one.
+            // A hosted copy is given its own password, never one this
+            // repository has published.
             match self.demo_password {
-                DemoPassword::PublicDefault => {
+                DemoPassword::Published => {
                     return refuse(
-                        "DEMO_PASSWORD is the public password from this repository; set a different one",
+                        "DEMO_PASSWORD is the password this repository once published; set a different one",
                     );
                 }
                 DemoPassword::Unset if self.seed_demo => {
@@ -405,20 +431,52 @@ mod tests {
     }
 
     #[test]
-    fn a_hosted_demo_never_accepts_the_public_demo_password() {
-        assert_eq!(DemoPassword::of(Some(PUBLIC_DEMO_PASSWORD)), DemoPassword::PublicDefault);
-        assert_eq!(DemoPassword::of(Some("a-password-of-its-own")), DemoPassword::Supplied);
+    fn a_platform_deployment_is_production_even_without_app_env() {
+        // The platform sets NODE_ENV=production on every deployed service.
+        assert!(production_mode(None, Some("production"), false));
+        assert!(production_mode(Some("development"), Some("production"), false));
+        assert!(production_mode(Some("production"), None, false));
+        // The hosted demo is checked as a hosted demo, not as production.
+        assert!(!production_mode(None, Some("production"), true));
+        // A laptop: nothing says production.
+        assert!(!production_mode(None, None, false));
+        assert!(!production_mode(Some("development"), Some("development"), false));
+        // And production refuses every local allowance (see the test below).
+        let deployed = Settings {
+            production: production_mode(None, Some("production"), false),
+            ..production()
+        };
+        assert!(!deployed.serves_api_docs());
+        assert!(
+            Settings { seed_demo: true, ..deployed.clone() }.validate(&https(), false).is_err()
+        );
+        assert!(Settings { demo_secrets: true, ..deployed }.validate(&https(), false).is_err());
+    }
+
+    #[test]
+    fn a_hosted_demo_never_accepts_the_published_demo_password() {
+        use sha2::{Digest, Sha256};
+        let digest = hex::encode(Sha256::digest(b"once-published"));
+        assert_eq!(
+            DemoPassword::classify(Some("once-published"), &digest),
+            DemoPassword::Published
+        );
+        assert_eq!(
+            DemoPassword::classify(Some("a-password-of-its-own"), &digest),
+            DemoPassword::Supplied
+        );
         assert_eq!(DemoPassword::of(Some("")), DemoPassword::Unset);
         assert_eq!(DemoPassword::of(None), DemoPassword::Unset);
+        assert_eq!(PUBLISHED_DEMO_PASSWORD_SHA256.len(), 64);
         let with = |demo_password| Settings { demo_password, ..hosted() };
-        assert!(with(DemoPassword::PublicDefault).validate(&https(), false).is_err());
+        assert!(with(DemoPassword::Published).validate(&https(), false).is_err());
         assert!(
             with(DemoPassword::Unset).validate(&https(), false).is_err(),
             "nothing to seed with"
         );
         // Refused even when nothing would be seeded with it.
         assert!(
-            Settings { seed_demo: false, ..with(DemoPassword::PublicDefault) }
+            Settings { seed_demo: false, ..with(DemoPassword::Published) }
                 .validate(&https(), false)
                 .is_err()
         );
@@ -427,8 +485,8 @@ mod tests {
                 .validate(&https(), false)
                 .is_ok()
         );
-        // The local stack still runs on the documented password.
-        let local = Settings { seed_demo: true, ..with(DemoPassword::PublicDefault) };
+        // A local stack is not refused whatever it is given.
+        let local = Settings { seed_demo: true, ..with(DemoPassword::Published) };
         assert!(Settings { hosted_demo: false, ..local }.validate(&https(), true).is_ok());
     }
 

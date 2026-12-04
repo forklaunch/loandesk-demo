@@ -254,6 +254,18 @@ def main():
     check(status == 429 and "Too many requests" in body["error"], "with a message that says to wait")
     check(here.call("GET", "/api/applications?limit=1")[0] == 200, "ordinary requests from the same user are not affected")
     check(priya.call("POST", "/api/applications/search", {"q": "dental"})[0] == 200, "nor is anyone else")
+    # The buckets are in the database, not in the API's memory: a restarted
+    # API (or a second instance) spends from the same bucket. The allowance
+    # refills at one search a second, so after the restart the user gets back
+    # roughly one search per second that passed, not a fresh 60.
+    emptied = time.monotonic()
+    compose("restart", "loans-service")
+    wait_ready()
+    statuses = [here.call("POST", "/api/applications/search", {"q": "dental"})[0] for _ in range(70)]
+    refilled = int(time.monotonic() - emptied) + 2
+    check(statuses.count(200) <= refilled and 429 in statuses, f"the limit is still refused after the API restarts ({statuses.count(200)} allowed, at most {refilled})")
+    check(int(sql("SELECT count(*) FROM rate_limit_buckets WHERE limiter = 'expensive'")) >= 1, "the buckets are rows in the shared table")
+    check(sql("SELECT count(*) FROM rate_limit_buckets WHERE caller NOT LIKE 'bi1.%' OR caller IN (SELECT id::text FROM users)") == "0", "which hold a keyed hash of the caller, not a user id or address")
     bogus = Client()
     bogus.call("GET", "/api/auth/me", headers={"Cookie": "loandesk_session=" + "0" * 64})
     logs = compose("logs", "--no-color", "--since", "15m", "loans-service", "loans-worker").stdout + "".join(JOB_OUTPUT)

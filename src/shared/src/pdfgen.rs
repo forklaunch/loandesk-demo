@@ -122,7 +122,7 @@ pub fn bank_statement(business: &str, opening: i64, closing: i64) -> Vec<u8> {
     ])
 }
 
-/// Files written by `loandesk-api gen-samples`, meant to be uploaded by hand
+/// Files written by `cargo run -p shared --example gen_samples`, meant to be uploaded by hand
 /// to the seeded "Cedar Ridge Veterinary Clinic" application.
 pub fn sample_documents() -> Vec<(&'static str, Vec<u8>)> {
     let name = "Cedar Ridge Veterinary Clinic PC";

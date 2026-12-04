@@ -52,5 +52,8 @@ make s3_access_key         "loandesk$(hex 6)"
 make s3_secret_key         "$(hex 24)"
 make storage_kms_key       "loandesk-demo:$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
 make worker_control_token  "$(hex 24)"
+# Password of the seeded demo logins. Read it with:
+#   docker compose exec loans-service cat /run/demo-secrets/demo_password
+make demo_password         "$(hex 8)"
 chmod 0444 "$dir"/*
 echo "demo secrets ready"

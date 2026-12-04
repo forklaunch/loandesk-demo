@@ -7,7 +7,13 @@ use crate::{
     config::Settings,
     domain::{
         crypto,
-        schemas::auth::{ChangePassword, LoginRequest, MfaEnrolment, Ok as OkBody, SessionUser},
+        schemas::{
+            auth::{
+                AccountExport, AccountRecord, ApplicationLink, ChangePassword, LoginRequest,
+                MfaEnrolment, Ok as OkBody, SessionUser,
+            },
+            users::AuditEntry,
+        },
         services::MIN_PASSWORD_LEN,
         totp,
     },
@@ -21,6 +27,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 const MAX_FAILED_LOGINS: i32 = 5;
+/// Newest audit entries included in a person's own export.
+pub const MAX_EXPORTED_ACTIVITY: i64 = 1000;
+/// Applications listed in a person's own export.
+const MAX_EXPORTED_APPLICATIONS: i64 = 1000;
 const LOCKOUT_MINUTES: i32 = 15;
 /// One answer for a wrong password, an unknown email and a wrong or missing
 /// two-factor code, so the response never says which accounts exist.
@@ -37,6 +47,16 @@ fn unix_now() -> u64 {
     u64::try_from(Utc::now().timestamp()).unwrap_or(0)
 }
 
+/// The session cookie: never readable by scripts (`HttpOnly`), never sent
+/// cross-site (`SameSite=Strict`), and `Secure` wherever the site is served
+/// over HTTPS. `Settings::validate` refuses to start in production or as a
+/// hosted demo unless `COOKIE_SECURE` is on, so only a laptop on plain HTTP
+/// gets a cookie without it.
+fn session_cookie(value: &str, max_age: i64, secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{COOKIE_NAME}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}")
+}
+
 impl AuthService {
     pub fn new(db: Db, settings: Settings) -> Result<Self> {
         let dummy_hash = crypto::hash_password("not-a-real-password")
@@ -45,10 +65,7 @@ impl AuthService {
     }
 
     fn cookie(&self, value: &str, max_age: i64) -> String {
-        let secure = if self.settings.cookie_secure { "; Secure" } else { "" };
-        format!(
-            "{COOKIE_NAME}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}"
-        )
+        session_cookie(value, max_age, self.settings.cookie_secure)
     }
 
     /// Named, structured record of a refused action: who, what, on which record.
@@ -119,19 +136,28 @@ impl AuthService {
         .await
         .map_err(storage("look up user"))?;
 
+        // A locked account gets the same answer as a wrong password or an
+        // unknown email, after the same hash work, so the response never says
+        // that the account exists or is locked. The lock is in the log and the
+        // audit trail.
         if let Some(row) = &found {
             let locked_until: Option<DateTime<Utc>> = row.get("locked_until");
             if locked_until.is_some_and(|until| until > Utc::now()) {
                 let id: Uuid = row.get("id");
+                let (password, hash) = (input.password, self.dummy_hash.as_ref().clone());
+                let _ =
+                    tokio::task::spawn_blocking(move || crypto::verify_password(&password, &hash))
+                        .await
+                        .map_err(storage("verify password"))?;
+                self.db.audit(&mut tx, Some(id), "login_refused_locked", Some(id), None).await?;
+                tx.commit().await.map_err(storage("record refused sign-in"))?;
                 tracing::warn!(
                     event = "login_rate_limited",
                     user_id = %id,
                     request_id = %transport::request_id(),
                     "sign-in refused: account is temporarily locked"
                 );
-                return Err(AppError::TooManyRequests(
-                    "Too many failed sign-in attempts. Try again in a few minutes.".into(),
-                ));
+                return Err(AppError::Unauthorized(INVALID_LOGIN.into()));
             }
         }
 
@@ -155,7 +181,7 @@ impl AuthService {
             .is_some_and(|row| row.get::<Option<DateTime<Utc>>, _>("disabled_at").is_some());
         if ok && disabled {
             let id: Uuid = found.as_ref().expect("a disabled account was found").get("id");
-            self.db.audit(&mut tx, Some(id), "login_refused_disabled", None, None).await?;
+            self.db.audit(&mut tx, Some(id), "login_refused_disabled", Some(id), None).await?;
             tx.commit().await.map_err(storage("record refused sign-in"))?;
             tracing::warn!(
                 event = "login_refused_disabled",
@@ -203,7 +229,7 @@ impl AuthService {
             .await
             .map_err(storage("record failed sign-in"))?;
             if user_id.is_some() {
-                self.db.audit(&mut tx, user_id, "login_failed", None, None).await?;
+                self.db.audit(&mut tx, user_id, "login_failed", user_id, None).await?;
             }
             drop(disclosures);
             tx.commit().await.map_err(storage("record failed sign-in"))?;
@@ -230,17 +256,18 @@ impl AuthService {
             .map_err(storage("remove expired sessions"))?;
         let token = crypto::new_session_token();
         sqlx::query(
-            "INSERT INTO sessions (token_hash, user_id, expires_at)
-             VALUES ($1, $2, now() + make_interval(hours => $3))",
+            "INSERT INTO sessions (token_hash, user_id, expires_at, tenant_id)
+             VALUES ($1, $2, now() + make_interval(hours => $3), $4)",
         )
         .bind(crypto::sha256_hex(&token))
         .bind(user_id)
         .bind(self.settings.session_hours)
+        .bind(self.db.tenant().to_string())
         .execute(&mut *tx)
         .await
         .map_err(storage("create session"))?;
         self.db.audit(&mut tx, Some(user_id), "login", None, None).await?;
-        disclosures.persist(&mut tx, user_id).await?;
+        disclosures.persist(&mut tx, self.db.tenant(), user_id).await?;
         tx.commit().await.map_err(storage("create session"))?;
 
         transport::set_user(user_id);
@@ -327,12 +354,13 @@ impl AuthService {
             .rows_affected();
         let token = crypto::new_session_token();
         sqlx::query(
-            "INSERT INTO sessions (token_hash, user_id, expires_at)
-             VALUES ($1, $2, now() + make_interval(hours => $3))",
+            "INSERT INTO sessions (token_hash, user_id, expires_at, tenant_id)
+             VALUES ($1, $2, now() + make_interval(hours => $3), $4)",
         )
         .bind(crypto::sha256_hex(&token))
         .bind(user.id)
         .bind(self.settings.session_hours)
+        .bind(self.db.tenant().to_string())
         .execute(&mut *tx)
         .await
         .map_err(storage("create session"))?;
@@ -349,6 +377,110 @@ impl AuthService {
         Ok(OkBody { ok: true })
     }
 
+    /// Everything held about the signed-in user, in one JSON document: the
+    /// account, open sessions, the applications they created or decided (id
+    /// and reference), and their own audit entries, newest first, at most
+    /// `MAX_EXPORTED_ACTIVITY`. The export itself is audited. Each part is
+    /// read with a bound, so the response stays small whatever the history.
+    pub async fn export_own_data(&self, user: &CurrentUser) -> Result<AccountExport> {
+        let tenant = self.db.tenant().to_string();
+        let mut tx = self.db.tx().await?;
+        let account = sqlx::query(
+            "SELECT u.email, u.full_name, u.role, u.created_at, u.last_login_at,
+                    u.password_changed_at, m.confirmed_at IS NOT NULL AS mfa_enabled
+               FROM users u LEFT JOIN user_mfa m ON m.user_id = u.id AND m.tenant_id = $1
+              WHERE u.tenant_id = $1 AND u.id = $2",
+        )
+        .bind(&tenant)
+        .bind(user.id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(storage("export account"))?
+        .ok_or(AppError::NotFound)?;
+        let open_sessions: Vec<DateTime<Utc>> = sqlx::query_scalar(
+            "SELECT expires_at FROM sessions
+              WHERE tenant_id = $1 AND user_id = $2 AND expires_at > now()
+              ORDER BY expires_at DESC LIMIT 100",
+        )
+        .bind(&tenant)
+        .bind(user.id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(storage("export sessions"))?;
+        let applications = sqlx::query(
+            "SELECT id, reference, CASE WHEN created_by = $2 THEN 'created' ELSE 'decided' END AS relation
+               FROM applications
+              WHERE tenant_id = $1 AND (created_by = $2 OR decided_by = $2)
+              ORDER BY created_at DESC, id DESC LIMIT $3",
+        )
+        .bind(&tenant)
+        .bind(user.id)
+        .bind(MAX_EXPORTED_APPLICATIONS)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(storage("export applications"))?;
+        let mut activity: Vec<AuditEntry> = sqlx::query(
+            "SELECT id, at, user_id, action, entity_id, detail, request_id FROM audit_log
+              WHERE tenant_id = $1 AND user_id = $2 ORDER BY id DESC LIMIT $3",
+        )
+        .bind(&tenant)
+        .bind(user.id)
+        .bind(MAX_EXPORTED_ACTIVITY + 1)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(storage("export activity"))?
+        .iter()
+        .map(|row| AuditEntry {
+            id: row.get("id"),
+            at: super::applications::wire_time(row.get("at")),
+            user_id: row.get::<Option<Uuid>, _>("user_id").map(|id| id.to_string()),
+            action: row.get("action"),
+            entity_id: row.get::<Option<Uuid>, _>("entity_id").map(|id| id.to_string()),
+            detail: row.get("detail"),
+            request_id: row.get("request_id"),
+        })
+        .collect();
+        let activity_truncated =
+            activity.len() > usize::try_from(MAX_EXPORTED_ACTIVITY).unwrap_or(usize::MAX);
+        activity.truncate(usize::try_from(MAX_EXPORTED_ACTIVITY).unwrap_or(usize::MAX));
+        self.db.audit(&mut tx, Some(user.id), "account_exported", Some(user.id), None).await?;
+        tx.commit().await.map_err(storage("export account"))?;
+        tracing::info!(
+            event = "account_exported",
+            user_id = %user.id,
+            request_id = %transport::request_id(),
+            "a user exported their own data"
+        );
+        Ok(AccountExport {
+            exported_at: super::applications::wire_time(Utc::now()),
+            account: AccountRecord {
+                id: user.id.to_string(),
+                email: account.get("email"),
+                full_name: account.get("full_name"),
+                role: account.get("role"),
+                mfa_enabled: account.get("mfa_enabled"),
+                created_at: super::applications::wire_time(account.get("created_at")),
+                last_login_at: account
+                    .get::<Option<DateTime<Utc>>, _>("last_login_at")
+                    .map(super::applications::wire_time),
+                password_changed_at: account
+                    .get::<Option<DateTime<Utc>>, _>("password_changed_at")
+                    .map(super::applications::wire_time),
+            },
+            open_sessions: open_sessions.into_iter().map(super::applications::wire_time).collect(),
+            applications: applications
+                .iter()
+                .map(|row| ApplicationLink {
+                    id: row.get::<Uuid, _>("id").to_string(),
+                    reference: row.get("reference"),
+                    relation: row.get("relation"),
+                })
+                .collect(),
+            activity,
+            activity_truncated,
+        })
+    }
+
     pub async fn mfa_enrol(&self, user: &CurrentUser) -> Result<MfaEnrolment> {
         if user.mfa_enabled {
             return Err(AppError::Conflict("Two-factor sign-in is already on".into()));
@@ -359,12 +491,13 @@ impl AuthService {
         let sealed = self.db.seal(&self.db.members.mfa_secret, user.id, &secret)?;
         let mut tx = self.db.tx().await?;
         sqlx::query(
-            "INSERT INTO user_mfa (user_id, secret_ciphertext) VALUES ($1, $2)
+            "INSERT INTO user_mfa (user_id, secret_ciphertext, tenant_id) VALUES ($1, $2, $3)
              ON CONFLICT (user_id) DO UPDATE SET secret_ciphertext = EXCLUDED.secret_ciphertext
-             WHERE user_mfa.confirmed_at IS NULL",
+             WHERE user_mfa.confirmed_at IS NULL AND user_mfa.tenant_id = $3",
         )
         .bind(user.id)
         .bind(sealed.ciphertext())
+        .bind(self.db.tenant().to_string())
         .execute(&mut *tx)
         .await
         .map_err(storage("store two-factor secret"))?;
@@ -418,8 +551,30 @@ impl AuthService {
             .await
             .map_err(storage("end other sessions"))?;
         self.db.audit(&mut tx, Some(user.id), "mfa_enabled", Some(user.id), None).await?;
-        disclosures.persist(&mut tx, user.id).await?;
+        disclosures.persist(&mut tx, self.db.tenant(), user.id).await?;
         tx.commit().await.map_err(storage("confirm two-factor"))?;
         Ok(OkBody { ok: true })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_cookie;
+
+    #[test]
+    fn session_cookies_are_http_only_secure_and_same_site() {
+        let cookie = session_cookie("token", 28_800, true);
+        let attributes: Vec<&str> = cookie.split("; ").collect();
+        assert_eq!(attributes[0], "loandesk_session=token");
+        for required in ["HttpOnly", "SameSite=Strict", "Secure", "Path=/", "Max-Age=28800"] {
+            assert!(attributes.contains(&required), "{cookie} lacks {required}");
+        }
+        // Signing out clears it with the same attributes.
+        let cleared = session_cookie("", 0, true);
+        assert!(cleared.contains("HttpOnly") && cleared.contains("SameSite=Strict"));
+        assert!(cleared.contains("Max-Age=0") && cleared.contains("Secure"));
+        // Only a local plain-HTTP stack leaves out Secure (production refuses
+        // COOKIE_SECURE=false; see config.rs).
+        assert!(!session_cookie("token", 1, false).contains("Secure"));
     }
 }

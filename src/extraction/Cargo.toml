@@ -20,11 +20,11 @@ features = [
     "encryption",
     "build",
 ]
-version = "=0.2.5"
+version = "=0.3.0"
 
 [build-dependencies.forklaunch-worker-interface]
 features = ["schema"]
-version = "=0.2.5"
+version = "=0.3.0"
 
 [build-dependencies.schemars]
 features = ["uuid1"]
@@ -48,7 +48,7 @@ api = { path = "../api" }
 pdf-extract = "0.12"
 tracing = "0.1"
 opentelemetry = "0.33"
-forklaunch-infrastructure-s3 = { version = "=0.2.5", features = ["aws-sdk"] }
+forklaunch-infrastructure-s3 = { version = "=0.3.0", features = ["aws-sdk"] }
 axum = "0.8"
 serde_json = "1"
 zeroize = "1"
@@ -59,10 +59,10 @@ path = ".forklaunch/contracts"
 
 [dependencies.forklaunch-axum]
 features = ["mcp"]
-version = "=0.2.5"
+version = "=0.3.0"
 
 [dependencies.forklaunch-common]
-version = "=0.2.5"
+version = "=0.3.0"
 
 [dependencies.forklaunch-core]
 features = [
@@ -74,25 +74,25 @@ features = [
     "domain",
     "postgres",
 ]
-version = "=0.2.5"
+version = "=0.3.0"
 
 [dependencies.forklaunch-worker-database]
 features = [
     "postgres",
     "http-control",
 ]
-version = "=0.2.5"
+version = "=0.3.0"
 
 [dependencies.forklaunch-worker-interface]
 features = [
     "schema",
     "telemetry",
 ]
-version = "=0.2.5"
+version = "=0.3.0"
 
 [dependencies.forklaunch-worker-redis]
 features = ["redis-client"]
-version = "=0.2.5"
+version = "=0.3.0"
 
 [dependencies.schemars]
 features = ["uuid1"]

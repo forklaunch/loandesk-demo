@@ -82,16 +82,11 @@ fn role(value: &str) -> Result<&str> {
     ROLES.iter().find(|role| **role == value).copied().ok_or_else(|| bad("Choose a valid role"))
 }
 
-/// Cursor for (full_name, id) ordering: hex of the name, then the id.
-fn encode_cursor(name: &str, id: &str) -> String {
-    format!("{}.{id}", hex::encode(name.as_bytes()))
-}
-fn decode_cursor(cursor: &str) -> Result<(String, Uuid)> {
-    let invalid = || bad("That page link is no longer valid");
-    let (name, id) = cursor.split_once('.').ok_or_else(invalid)?;
-    let name =
-        String::from_utf8(hex::decode(name).map_err(|_| invalid())?).map_err(|_| invalid())?;
-    Ok((name, Uuid::parse_str(id).map_err(|_| invalid())?))
+/// The cursor of the user list is the id of the last user on the page and
+/// nothing else: the page after it is found from that row's (full_name, id),
+/// so no name travels in the URL.
+fn decode_cursor(cursor: &str) -> Result<Uuid> {
+    Uuid::parse_str(cursor).map_err(|_| bad("That page link is no longer valid"))
 }
 
 impl UsersService {
@@ -104,16 +99,17 @@ impl UsersService {
     pub async fn list(&self, query: PageQuery) -> Result<(Vec<User>, Option<String>)> {
         let limit = query.limit.into_option().unwrap_or(DEFAULT_PAGE).clamp(1, 100);
         let after = query.cursor.into_option().map(|cursor| decode_cursor(&cursor)).transpose()?;
-        let (after_name, after_id) = after.unzip();
         let mut tx = self.db.tx().await?;
         let rows = sqlx::query(
             "SELECT id, email, full_name, role, created_at, last_login_at, disabled_at FROM users
-             WHERE ($1::text IS NULL OR (full_name, id) > ($1, $2))
-             ORDER BY full_name, id LIMIT $3",
+             WHERE tenant_id = $3
+               AND ($1::uuid IS NULL
+                    OR (full_name, id) > (SELECT full_name, id FROM users WHERE tenant_id = $3 AND id = $1))
+             ORDER BY full_name, id LIMIT $2",
         )
-        .bind(after_name)
-        .bind(after_id)
+        .bind(after)
         .bind(limit + 1)
+        .bind(self.db.tenant().to_string())
         .fetch_all(&mut *tx)
         .await
         .map_err(storage("list users"))?;
@@ -121,7 +117,7 @@ impl UsersService {
         let mut users: Vec<User> = rows.iter().map(user).collect();
         let next = if users.len() > usize::try_from(limit).unwrap_or(usize::MAX) {
             users.pop();
-            users.last().map(|last| encode_cursor(&last.full_name, &last.id))
+            users.last().map(|last| last.id.clone())
         } else {
             None
         };
@@ -154,9 +150,9 @@ impl UsersService {
 
         let mut tx = self.db.tx().await?;
         let row = sqlx::query(
-            "INSERT INTO users (id, email, full_name, role, password_hash)
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (email) DO NOTHING
+            "INSERT INTO users (id, email, full_name, role, password_hash, tenant_id)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (tenant_id, email) DO NOTHING
              RETURNING id, email, full_name, role, created_at, last_login_at, disabled_at",
         )
         .bind(Uuid::new_v4())
@@ -164,6 +160,7 @@ impl UsersService {
         .bind(&full_name)
         .bind(role)
         .bind(hash)
+        .bind(self.db.tenant().to_string())
         .fetch_optional(&mut *tx)
         .await
         .map_err(storage("create user"))?
@@ -328,10 +325,23 @@ impl UsersService {
 
     /// The access review: every account with its role, second factor, last
     /// sign-in, open sessions and whether it is stale, plus when a review was
-    /// last recorded. Bounded: at most `ACCESS_REVIEW_LIMIT` accounts.
-    pub async fn access_review(&self) -> Result<AccessReview> {
+    /// last recorded. Bounded: at most `ACCESS_REVIEW_LIMIT` accounts. Reading
+    /// it shows every account's details, so the read is audited
+    /// (`access_review_viewed`), and the admin's CSV download is built from
+    /// this same response.
+    pub async fn access_review(&self, admin: &CurrentUser) -> Result<AccessReview> {
         let mut tx = self.db.tx().await?;
         let (review, _) = self.build_access_review(&mut tx).await?;
+        let accounts = review.users.len();
+        self.db
+            .audit(
+                &mut tx,
+                Some(admin.id),
+                "access_review_viewed",
+                Some(admin.id),
+                Some(&format!("accounts={accounts}")),
+            )
+            .await?;
         tx.commit().await.map_err(storage("build access review"))?;
         Ok(review)
     }
@@ -429,7 +439,27 @@ impl UsersService {
         let accounts = i64::try_from(review.users.len()).unwrap_or(i64::MAX);
         let detail =
             format!("accounts={accounts} stale={} disabled={disabled}", review.stale_accounts);
-        self.db.audit(&mut tx, Some(admin.id), ACCESS_REVIEW_RECORDED, None, Some(&detail)).await?;
+        // The review is a record of its own: one entry names it, and one entry
+        // per account names the account it covered, so each account's audit
+        // history shows when its access was last reviewed and by whom.
+        let review_id = Uuid::new_v4();
+        self.db
+            .audit(&mut tx, Some(admin.id), ACCESS_REVIEW_RECORDED, Some(review_id), Some(&detail))
+            .await?;
+        let reviewed: Vec<Uuid> =
+            review.users.iter().filter_map(|user| Uuid::parse_str(&user.id).ok()).collect();
+        sqlx::query(
+            "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+             SELECT $1, 'account_access_reviewed', id, $2, $3, $4 FROM unnest($5::uuid[]) AS id",
+        )
+        .bind(admin.id)
+        .bind(review_id.to_string())
+        .bind(transport::request_id())
+        .bind(self.db.tenant().to_string())
+        .bind(&reviewed)
+        .execute(&mut *tx)
+        .await
+        .map_err(storage("record access review"))?;
         tx.commit().await.map_err(storage("record access review"))?;
         tracing::info!(
             event = "access_review_recorded",
@@ -441,6 +471,7 @@ impl UsersService {
             "access review recorded"
         );
         Ok(AccessReviewRecorded {
+            review_id: review_id.to_string(),
             reviewed_at: review.generated_at,
             accounts,
             stale_accounts: review.stale_accounts,
@@ -476,11 +507,20 @@ mod tests {
     }
 
     #[test]
-    fn cursors_round_trip_and_reject_tampering() {
+    fn the_user_list_cursor_is_an_opaque_id_with_no_name_in_it() {
         let id = Uuid::new_v4();
-        let cursor = encode_cursor("Maya Chen", &id.to_string());
-        assert_eq!(decode_cursor(&cursor).unwrap(), ("Maya Chen".to_owned(), id));
+        assert_eq!(decode_cursor(&id.to_string()).unwrap(), id);
+        // The old form carried the name (hex) in the URL; it is refused now.
+        assert!(decode_cursor(&format!("{}.{id}", hex::encode("Maya Chen"))).is_err());
         assert!(decode_cursor("not-a-cursor").is_err());
-        assert!(decode_cursor("zz.00000000-0000-0000-0000-000000000000").is_err());
+        let source = include_str!("users.rs");
+        let list = source
+            .split("pub async fn list(")
+            .nth(1)
+            .unwrap()
+            .split("pub async fn create(")
+            .next()
+            .unwrap();
+        assert!(list.contains("last.id.clone()") && !list.contains("hex::encode"));
     }
 }

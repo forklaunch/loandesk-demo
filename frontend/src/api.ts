@@ -246,11 +246,13 @@ interface UploadGrant {
  */
 export async function uploadDocument(applicationId: string, docType: string, file: File): Promise<void> {
   if (file.size > settings.max_upload_bytes) throw new Error(tooLarge());
-  const grant = await api<UploadGrant>("POST", `/applications/${applicationId}/documents`, {
-    doc_type: docType,
-    filename: file.name,
-    size_bytes: file.size,
-  });
+  const grant = await api<UploadGrant>(
+    "POST",
+    `/applications/${applicationId}/documents`,
+    { doc_type: docType, filename: file.name, size_bytes: file.size },
+    // One key per upload: a retried request gets the same grant, not a second document.
+    { "Idempotency-Key": crypto.randomUUID() },
+  );
   const interrupted = "The upload was interrupted. Try again.";
   if (settings.documents_through_api) {
     const sent = await withTimeout(UPLOAD_TIMEOUT_MS, (signal) =>

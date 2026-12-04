@@ -14,6 +14,21 @@ pub struct Figures {
     pub total_debt: Option<i64>,
 }
 
+impl Figures {
+    /// The names of the figures that were found, for logs and audit entries
+    /// that must say what changed without the values.
+    pub fn found(&self) -> Vec<&'static str> {
+        [
+            ("revenue", self.revenue.is_some()),
+            ("net_income", self.net_income.is_some()),
+            ("total_debt", self.total_debt.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, found)| found.then_some(name))
+        .collect()
+    }
+}
+
 const AMOUNT: &str = r"(\(?-?\s*\$?\s*\d[\d,]*(?:\.\d+)?\)?)";
 const GAP: &str = r"[^\d(\-\n]*";
 

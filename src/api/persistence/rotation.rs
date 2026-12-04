@@ -130,13 +130,47 @@ pub fn tokens_current(vault: &Vault, tokens: &[String]) -> bool {
     tokens.iter().all(|token| token_key_id(token) == Some(vault.active_key_id()))
 }
 
-async fn audit_batch(connection: &mut PgConnection, action: &str, detail: &str) -> Result<()> {
-    sqlx::query("INSERT INTO audit_log (user_id, action, entity_id, detail, request_id) VALUES (NULL, $1, NULL, $2, 'key-rotation')")
-        .bind(action)
-        .bind(detail)
-        .execute(&mut *connection)
-        .await
-        .map_err(storage("write rotation audit entry"))?;
+/// One `record_rekeyed` audit entry per re-sealed record, in the batch's
+/// transaction: no user (the rotation command), which record, when, and the
+/// key it is now under.
+async fn audit_records(
+    connection: &mut PgConnection,
+    tenant: Uuid,
+    records: &[Uuid],
+    to_key: &str,
+) -> Result<()> {
+    if records.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+         SELECT NULL, 'record_rekeyed', id, $2, 'key-rotation', $3 FROM unnest($1::uuid[]) AS id",
+    )
+    .bind(records)
+    .bind(to_key)
+    .bind(tenant.to_string())
+    .execute(&mut *connection)
+    .await
+    .map_err(storage("write rotation audit entries"))?;
+    Ok(())
+}
+
+async fn audit_batch(
+    connection: &mut PgConnection,
+    tenant: Uuid,
+    action: &str,
+    detail: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+         VALUES (NULL, $1, NULL, $2, 'key-rotation', $3)",
+    )
+    .bind(action)
+    .bind(detail)
+    .bind(tenant.to_string())
+    .execute(&mut *connection)
+    .await
+    .map_err(storage("write rotation audit entry"))?;
     Ok(())
 }
 
@@ -188,6 +222,7 @@ async fn applications_pass(
         }
 
         let (mut owners_done, mut applications_done, mut indexes_done) = (0_u64, 0_u64, 0_u64);
+        let mut rekeyed: Vec<Uuid> = Vec::new();
         for row in &applications {
             let id: Uuid = row.get("id");
             let purpose: Option<String> = row.get("purpose_ciphertext");
@@ -250,6 +285,9 @@ async fn applications_pass(
                     .map_err(storage("re-seal owner"))?
                     .rows_affected();
                     owners_done += changed;
+                    if changed > 0 {
+                        rekeyed.push(owner);
+                    }
                 }
             }
             let plain_purpose = match &purpose {
@@ -303,12 +341,16 @@ async fn applications_pass(
             .map_err(storage("re-seal application"))?
             .rows_affected();
             applications_done += changed;
+            if changed > 0 {
+                rekeyed.push(id);
+            }
             indexes_done += changed;
         }
         if write && owners_done + applications_done > 0 {
             let (read, rewritten) = log.take();
             audit_batch(
                 &mut tx,
+                vault.tenant(),
                 "protected_fields_rekeyed",
                 &format!(
                     "applications={applications_done} owners={owners_done} fields_read={read} fields_rewritten={rewritten} to_key={}",
@@ -316,6 +358,7 @@ async fn applications_pass(
                 ),
             )
             .await?;
+            audit_records(&mut tx, vault.tenant(), &rekeyed, vault.active_key_id()).await?;
         }
         tx.commit().await.map_err(storage("commit rotation batch"))?;
         totals.owners += owners_done;
@@ -364,6 +407,7 @@ async fn column_pass(
         let Some(last) = rows.last() else { break };
         after = Some(last.get("id"));
         let mut batch_done = 0_u64;
+        let mut rekeyed: Vec<Uuid> = Vec::new();
         for row in &rows {
             let id: Uuid = row.get("id");
             let stored: String = row.get("stored");
@@ -375,7 +419,7 @@ async fn column_pass(
                 continue;
             }
             let replacement = vault.rekey(&member, id, stored.clone(), operation, &log).await?;
-            batch_done += sqlx::query(update)
+            let changed = sqlx::query(update)
                 .bind(id)
                 .bind(replacement)
                 .bind(stored)
@@ -383,11 +427,16 @@ async fn column_pass(
                 .await
                 .map_err(storage("re-seal row"))?
                 .rows_affected();
+            batch_done += changed;
+            if changed > 0 {
+                rekeyed.push(id);
+            }
         }
         if write && batch_done > 0 {
             let (read, rewritten) = log.take();
             audit_batch(
                 &mut tx,
+                vault.tenant(),
                 "protected_fields_rekeyed",
                 &format!(
                     "{label}={batch_done} fields_read={read} fields_rewritten={rewritten} to_key={}",
@@ -395,6 +444,7 @@ async fn column_pass(
                 ),
             )
             .await?;
+            audit_records(&mut tx, vault.tenant(), &rekeyed, vault.active_key_id()).await?;
         }
         tx.commit().await.map_err(storage("commit rotation batch"))?;
         *done += batch_done;
@@ -446,6 +496,7 @@ pub async fn rotate(connection: &mut PgConnection, tenant: Uuid) -> Result<Repor
     if totals.remaining == 0 && rewritten > 0 {
         audit_batch(
             connection,
+            tenant,
             KEY_ROTATED,
             &format!(
                 "active_key={} owners={} applications={} documents={} mfa_secrets={}",
@@ -474,15 +525,18 @@ pub async fn rotate(connection: &mut PgConnection, tenant: Uuid) -> Result<Repor
 /// Records the first time a key id is the active one. The scheduled check in
 /// the worker (`extraction/lifecycle.rs`) warns when that is longer ago than
 /// `ENCRYPTION_KEY_MAX_AGE_DAYS`.
-pub async fn register_active_key(connection: &mut PgConnection, _tenant: Uuid) -> Result<()> {
+pub async fn register_active_key(connection: &mut PgConnection, tenant: Uuid) -> Result<()> {
     let active: String = config::required("ENCRYPTION_KEY_ID")?;
     sqlx::query(
-        "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id)
-         SELECT NULL, $1, NULL, $2, 'migrate'
-         WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action = $1 AND detail = $2)",
+        "INSERT INTO audit_log (user_id, action, entity_id, detail, request_id, tenant_id)
+         SELECT NULL, $1, NULL, $2, 'migrate', $3
+         WHERE NOT EXISTS (
+             SELECT 1 FROM audit_log WHERE tenant_id = $3 AND action = $1 AND detail = $2
+         )",
     )
     .bind(KEY_REGISTERED)
     .bind(&active)
+    .bind(tenant.to_string())
     .execute(&mut *connection)
     .await
     .map_err(storage("record active encryption key"))?;

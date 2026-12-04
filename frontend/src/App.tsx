@@ -142,7 +142,9 @@ export default function App() {
     // Deliberately ignored: if the request fails (offline, or the session has
     // already ended) the user still leaves the signed-in screens, and the
     // session expires on the server on its own.
-    await api("POST", "/auth/logout").catch(() => undefined);
+    await api("POST", "/auth/logout").catch((failure: unknown) => {
+      console.warn("sign-out request failed; leaving the signed-in screens anyway", failure);
+    });
     setUser(null);
   }
 

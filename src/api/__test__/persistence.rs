@@ -163,23 +163,25 @@ fn legacy_plaintext_columns_are_dropped_and_only_after_the_backfill() {
     }
     // `api --migrate` applies migrations up to LAST_EXPAND_MIGRATION, runs the
     // re-encryption, and only then the rest. So nothing up to that point may
-    // remove anything, and the first migration after it must refuse to run
-    // while plaintext is left.
+    // remove anything, the first migration after it is the one that drops the
+    // emptied columns and must refuse to run while plaintext is left, and the
+    // ones after that only add again.
     let migrations = migrations();
     for (file, sql) in &migrations {
         let version: i64 = file[..4].parse().expect("migration files start with a 4-digit version");
         let removes = statements(sql).iter().any(|statement| statement.contains("DROP COLUMN"));
         assert_eq!(
             removes,
-            version > LAST_EXPAND_MIGRATION,
-            "{file}: columns may only be dropped after the backfill (after {LAST_EXPAND_MIGRATION:04})"
+            version == LAST_EXPAND_MIGRATION + 1,
+            "{file}: columns are dropped only by the contract step after the backfill ({:04})",
+            LAST_EXPAND_MIGRATION + 1
         );
         if removes {
             assert!(sql.contains("RAISE EXCEPTION"), "{file} must refuse to drop readable data");
             assert!(sql.contains("lock_timeout"), "{file} must not queue behind long readers");
         }
     }
-    assert_eq!(migrations.len(), usize::try_from(LAST_EXPAND_MIGRATION).unwrap() + 1);
+    assert!(migrations.len() > usize::try_from(LAST_EXPAND_MIGRATION).unwrap());
 }
 
 #[test]
@@ -345,7 +347,59 @@ fn indexes_on_existing_tables_are_built_without_blocking_writes() {
             assert_eq!(statements.len(), 1, "{file} must hold exactly one statement");
         }
     }
-    assert_eq!(checked, 15, "expected the 15 indexes added to existing tables");
+    assert_eq!(checked, 20, "expected the 20 indexes added to existing tables");
+}
+
+#[test]
+fn tenant_unique_keys_lead_with_the_tenant() {
+    // A unique key that leaves out tenant_id is checked across every tenant's
+    // rows, so a write in one tenant could fail, or tell something, because of
+    // a row in another. Every unique index starts with tenant_id. The three
+    // 0001 constraints on the key alone stay until the contract release
+    // (migrations/README.md, "Tenant-scoped keys"), each with its scoped twin.
+    let unique: Vec<(String, String, String)> = indexes()
+        .into_iter()
+        .filter(|(name, _, _)| {
+            migrations().iter().any(|(_, sql)| {
+                statements(sql).iter().any(|statement| {
+                    statement.starts_with("CREATE UNIQUE INDEX")
+                        && statement.contains(name.as_str())
+                })
+            })
+        })
+        .collect();
+    for (name, table, definition) in &unique {
+        assert!(
+            definition.starts_with("(tenant_id,") || definition.contains("(tenant_id,"),
+            "unique index {name} on {table} does not start with tenant_id: {definition}"
+        );
+    }
+    for (table, key) in
+        [("users", "email"), ("applications", "reference"), ("documents", "storage_key")]
+    {
+        assert!(
+            unique
+                .iter()
+                .any(|(_, on, definition)| on == table
+                    && definition == &format!("(tenant_id, {key})")),
+            "{table} has no unique (tenant_id, {key})"
+        );
+    }
+    let init = migrations()[0].1.split_whitespace().collect::<Vec<_>>().join(" ");
+    let waiting = [
+        "email TEXT NOT NULL UNIQUE",
+        "reference TEXT NOT NULL UNIQUE",
+        "storage_key TEXT NOT NULL UNIQUE",
+    ];
+    let unscoped = init.matches(" UNIQUE").count();
+    assert_eq!(unscoped, waiting.len(), "0001 has a unique key that is not on the list to scope");
+    for key in waiting {
+        assert!(init.contains(key), "0001 no longer declares `{key}`; update this list");
+    }
+    // The code resolves user conflicts on the scoped key already.
+    let users = include_str!("../domain/services/users.rs");
+    assert!(users.contains("ON CONFLICT (tenant_id, email)"));
+    assert!(!users.contains("ON CONFLICT (email)"));
 }
 
 #[test]
@@ -375,6 +429,7 @@ fn columns_used_in_filters_and_sorts_are_indexed() {
         ("audit_log", "(tenant_id, action, at DESC)", "last access review, key registration"),
         ("applications", "(tenant_id, decided_at)", "retention purge of decided applications"),
         ("documents", "(tenant_id, uploaded_at)", "retention purge of unfinished uploads"),
+        ("applications", "(tenant_id, status, created_at DESC, id DESC)", "search by status"),
     ];
     let indexes = indexes();
     for (table, columns, purpose) in needed {

@@ -15,6 +15,7 @@ import http.cookiejar
 import json
 import os
 import struct
+import subprocess
 import sys
 import time
 import urllib.error
@@ -22,7 +23,21 @@ import urllib.request
 import uuid
 
 BASE = os.environ.get("LOANDESK_URL", "http://127.0.0.1:41080").rstrip("/")
-PASSWORD = os.environ.get("DEMO_PASSWORD", "loandesk-demo-2026")
+def demo_password():
+    """The seeded logins' password: DEMO_PASSWORD, or the one the local stack generated."""
+    if os.environ.get("DEMO_PASSWORD"):
+        return os.environ["DEMO_PASSWORD"]
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    result = subprocess.run(
+        ["docker", "compose", "exec", "-T", "loans-service", "cat", "/run/demo-secrets/demo_password"],
+        cwd=root, capture_output=True, text=True,
+    )
+    if result.returncode != 0 or not result.stdout:
+        raise SystemExit("set DEMO_PASSWORD, or start the local stack (docker compose up) first")
+    return result.stdout
+
+
+PASSWORD = demo_password()
 SAMPLE = os.path.join(os.path.dirname(__file__), "..", "sample-docs", "cedar-ridge-financial-statement.pdf")
 # A fixed W3C trace context sent with document uploads, to follow a request into its job.
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -219,10 +234,21 @@ def main():
     status, again, _ = new_application(maya, name, key)
     check(status == 201 and again == created, "retrying with the same Idempotency-Key returns the same application")
     check(len(find(maya, name)) == 1, "the retry did not create a duplicate")
+    status, spare, _ = new_application(maya, f"E2E Retry {key[:8]} LLC")
+    grant_key = str(uuid.uuid4())
+    body = {"doc_type": "financial_statement", "filename": "retry.pdf", "size_bytes": 1000}
+    first = maya.call("POST", f"/api/applications/{spare['id']}/documents", body, {"Idempotency-Key": grant_key})
+    again = maya.call("POST", f"/api/applications/{spare['id']}/documents", body, {"Idempotency-Key": grant_key})
+    check(first[0] == again[0] == 201 and first[1]["id"] == again[1]["id"], "retrying an upload request with the same Idempotency-Key returns the same document")
+    other = maya.call("POST", f"/api/applications/{spare['id']}/documents", body, {"Idempotency-Key": str(uuid.uuid4())})
+    check(other[0] == 201 and other[1]["id"] != first[1]["id"], "while a new key starts a new upload")
     status, body, _ = new_application(priya, "Not allowed LLC")
     check(status == 403 and "relationship managers" in body["error"], "a credit officer cannot create an application (403)")
     status, body, _ = maya.call("POST", "/api/applications", {"legal_name": "x", "ein": "12", "address": "a", "industry": "i", "requested_amount": 1, "purpose": "p", "owners": []})
     check(status == 400 and body["error"] == "EIN must be 9 digits, like 12-3456789", "validation errors keep their specific message (400)")
+    owner = {"full_name": "Quentin Yarborough", "ssn": "900-55", "date_of_birth": "1975-02-03", "ownership_percent": 100}
+    status, body, _ = maya.call("POST", "/api/applications", {"legal_name": "Name Check LLC", "ein": "12-3456789", "address": "1 Main St", "industry": "Retail", "requested_amount": 1000, "purpose": "p", "owners": [owner]})
+    check(status == 400 and body["error"] == "Owner 1: SSN must be 9 digits" and "Yarborough" not in body["error"], "an owner's validation error names the form position, not the person (400)")
     check(len(find(maya, "zebracorn")) >= 1 and len(find(maya, "yarbor")) >= 1, "new applications are searchable by purpose and owner-name prefix")
 
     # --- strict input: unknown fields, privileged fields, array size -----------
@@ -277,11 +303,25 @@ def main():
         and any(e["entity_id"] == created["id"] and e["detail"] == "Application.purpose_ciphertext: view-application" for e in reads),
         "opening an application left an audit entry for each personal field read, with the reason",
     )
+    check(
+        any(e["entity_id"] == owner["id"] and e["detail"] == "Owner.ssn_ciphertext (last 4): view-application" for e in reads),
+        "showing an SSN's last four digits is audited as a read too",
+    )
     check(any(e["action"] == "application_exported" and e["entity_id"] == created["id"] for e in trail), "so did the export")
     check(any(e["action"] == "application_created" and e["entity_id"] == created["id"] and e["user_id"] == maya_id for e in trail), "and creating the application")
     check("900551234" not in json.dumps(trail) and "Yarborough" not in json.dumps(trail), "audit entries hold identifiers and action names, never the values")
     status, _, _ = maya.call("GET", "/api/audit-log")
     check(status == 403, "only admins can read the audit trail (403)")
+    status, mine, _ = maya.call("GET", "/api/auth/me/export")
+    check(
+        status == 200 and mine["account"]["email"] == "maya.chen@loandesk.demo" and mine["open_sessions"]
+        and any(a["id"] == created["id"] and a["relation"] == "created" for a in mine["applications"])
+        and any(e["action"] == "application_created" and e["entity_id"] == created["id"] for e in mine["activity"])
+        and all(e["user_id"] == maya_id for e in mine["activity"]),
+        "a person's own data comes out as JSON: account, sessions, applications and their own activity",
+    )
+    check("password" not in json.dumps(mine["account"]).replace("password_changed_at", "") and "900551234" not in json.dumps(mine), "with no password hash and no borrower data")
+    check(Client().call("GET", "/api/auth/me/export")[0] == 401, "and only for the signed-in person (401 anonymous)")
 
     # --- upload, extraction, download ---------------------------------------
     with open(SAMPLE, "rb") as handle:
@@ -392,6 +432,16 @@ def main():
     # --- sign-out ------------------------------------------------------------
     status, _, _ = tester.call("POST", "/api/auth/logout")
     check(status == 200 and tester.call("GET", "/api/auth/me")[0] == 401, "signing out ends the session (401 afterwards)")
+
+    # --- lockout does not reveal the account ----------------------------------
+    # Five wrong passwords lock the account. The answer to the next attempt,
+    # even with the right password, is the same one an unknown email gets.
+    unknown = Client().login("nobody-else@loandesk.demo", "wrong-password-123")
+    for _ in range(5):
+        Client().login(email, "wrong-password-123")
+    locked = Client().login(email, new_password, totp(enrolment["secret"]))
+    check(locked[0] == unknown[0] == 401 and locked[1]["error"] == unknown[1]["error"], "a locked account gets the same answer as an unknown email (401)")
+    check(len([e for e in admin.call("GET", "/api/audit-log?limit=100")[1] if e["action"] == "login_refused_locked" and e["entity_id"] == user["id"]]) >= 1, "and the refusal is in the audit trail, naming the account")
 
     print(f"\n{passed} checks passed against {BASE}")
 

@@ -47,8 +47,8 @@ The API refuses to start in production if any local-demo allowance is set
 
 ## Health checks, scaling
 
-Run at least two API instances; the API is stateless (sessions are in PostgreSQL, files in S3;
-rate-limit buckets are per instance, so a caller can spend the limit once per instance).
+Run at least two API instances; the API is stateless (sessions and rate-limit buckets are in
+PostgreSQL, files in S3, so every instance sees the same sign-ins and the same allowances).
 Workers can run side by side: jobs are leased, and the hourly housekeeping job runs in one
 of them at a time (advisory lock).
 

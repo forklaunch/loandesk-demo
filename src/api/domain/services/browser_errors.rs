@@ -6,19 +6,17 @@
 //!
 //! A report is input from a browser, so nothing in it is trusted: every field
 //! is reduced to a fixed vocabulary or a narrow character set before it is
-//! logged, and at most `MAX_PER_MINUTE` reports are logged per instance.
+//! logged, and at most `MAX_PER_MINUTE` reports a minute are logged for the
+//! whole deployment. That allowance is a bucket in the shared rate-limit table
+//! (`api::rate_limit`), so it holds however many API instances there are.
 use crate::{
-    api::{policy::CurrentUser, transport},
+    api::{policy::CurrentUser, rate_limit::RateLimiter, transport},
     domain::schemas::browser_errors::BrowserErrorReport,
-};
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    persistence::Db,
 };
 
 const KINDS: [&str; 3] = ["error", "unhandledrejection", "render"];
 const MAX_FRAMES: usize = 20;
-const MAX_FRAME_CHARS: usize = 200;
 const MAX_PER_MINUTE: u32 = 60;
 
 /// A report reduced to what may be logged.
@@ -55,45 +53,41 @@ fn screen(value: &str) -> String {
     format!("#/{}", parts.join("/"))
 }
 
-/// Keeps lines that look like stack frames ("at fn (file.js:1:2)" or
-/// "fn@file.js:1:2") and are made only of characters such frames use. The
-/// first line of a browser stack repeats the error message; it is not a frame
-/// and is dropped with everything else that does not fit.
+/// The code location of one stack frame and nothing else: the script's path
+/// on this site, the line and the column (`assets/index-x.js:40:1234`). The
+/// function name, the host, any query string and every line that is not a
+/// frame (the first line of a browser stack repeats the error message) are
+/// dropped, so nothing a user typed, an email address or a name can reach the
+/// log through a stack.
+fn location(line: &str) -> Option<String> {
+    let line = line.trim().trim_end_matches(')');
+    let (rest, column) = line.rsplit_once(':')?;
+    let (rest, row) = rest.rsplit_once(':')?;
+    let numeric = |part: &str| {
+        !part.is_empty() && part.len() <= 7 && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    if !numeric(row) || !numeric(column) {
+        return None;
+    }
+    // The script path: after the host when there is one, else after the
+    // last space, `(` or `@`.
+    let path = match rest.rfind("://") {
+        Some(scheme) => rest[scheme + 3..].split_once('/')?.1,
+        None => rest.rsplit([' ', '(', '@']).next()?.trim_start_matches('/'),
+    };
+    let segment = |part: &str| {
+        !part.is_empty()
+            && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    let valid = path.ends_with(".js")
+        && path.len() <= 120
+        && path.split('/').all(segment)
+        && !path.split('/').any(|part| part == "..");
+    valid.then(|| format!("{path}:{row}:{column}"))
+}
+
 fn frames(stack: &str) -> Vec<String> {
-    stack
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with("at ") || line.contains('@'))
-        .filter(|line| line.len() <= MAX_FRAME_CHARS)
-        .filter(|line| {
-            line.chars().all(|c| {
-                c.is_ascii_alphanumeric()
-                    || matches!(
-                        c,
-                        ' ' | '_'
-                            | '$'
-                            | '.'
-                            | '<'
-                            | '>'
-                            | '/'
-                            | ':'
-                            | '@'
-                            | '('
-                            | ')'
-                            | '-'
-                            | '['
-                            | ']'
-                    )
-            })
-        })
-        .filter(|line| {
-            line.rsplit(':')
-                .next()
-                .is_some_and(|tail| tail.trim_end_matches(')').chars().all(|c| c.is_ascii_digit()))
-        })
-        .take(MAX_FRAMES)
-        .map(str::to_owned)
-        .collect()
+    stack.lines().filter_map(location).take(MAX_FRAMES).collect()
 }
 
 pub fn sanitize(report: &BrowserErrorReport) -> Option<Sanitized> {
@@ -107,67 +101,50 @@ pub fn sanitize(report: &BrowserErrorReport) -> Option<Sanitized> {
     })
 }
 
-/// At most `limit` events per minute; the rest are counted, not logged.
-struct Throttle {
-    limit: u32,
-    window: Mutex<(Instant, u32)>,
-}
-impl Throttle {
-    fn admit(&self, now: Instant) -> bool {
-        let mut window = self.window.lock().expect("throttle lock");
-        if now.duration_since(window.0) >= Duration::from_secs(60) {
-            *window = (now, 0);
-        }
-        window.1 += 1;
-        window.1 <= self.limit
-    }
-}
+/// Every report shares one allowance, whoever sends it.
+const ALL_REPORTERS: &str = "all";
 
 #[derive(Clone)]
 pub struct BrowserErrors {
-    throttle: Arc<Throttle>,
-}
-
-impl Default for BrowserErrors {
-    fn default() -> Self {
-        Self::new()
-    }
+    db: Db,
+    limit: RateLimiter,
 }
 
 impl BrowserErrors {
-    pub fn new() -> Self {
-        Self {
-            throttle: Arc::new(Throttle {
-                limit: MAX_PER_MINUTE,
-                window: Mutex::new((Instant::now(), 0)),
-            }),
-        }
+    pub fn new(db: Db) -> Self {
+        Self { db, limit: RateLimiter::new("browser_errors", MAX_PER_MINUTE) }
     }
 
     /// Returns whether the report was recorded. Malformed and excess reports
-    /// are dropped; the caller is told nothing either way.
-    pub fn record(&self, user: &CurrentUser, report: &BrowserErrorReport) -> bool {
+    /// are dropped; the caller is told nothing either way. A report that
+    /// cannot be counted because the database is down is dropped too (the
+    /// failed call is logged as a dependency error).
+    pub async fn record(&self, user: &CurrentUser, report: &BrowserErrorReport) -> bool {
         let Some(sanitized) = sanitize(report) else {
             return false;
         };
-        if !self.throttle.admit(Instant::now()) {
+        if !self.limit.allow(&self.db, ALL_REPORTERS).await.unwrap_or(false) {
             return false;
         }
-        tracing::warn!(
-            event = "browser_error",
-            kind = sanitized.kind,
-            class = %sanitized.class,
-            screen = %sanitized.screen,
-            release = %sanitized.release,
-            frames = sanitized.frames.len(),
-            stack = %sanitized.frames.join(" | "),
-            user_id = %user.id,
-            role = %user.role,
-            request_id = %transport::request_id(),
-            "the front end reported an error"
-        );
+        log(user, &sanitized);
         true
     }
+}
+
+fn log(user: &CurrentUser, sanitized: &Sanitized) {
+    tracing::warn!(
+        event = "browser_error",
+        kind = sanitized.kind,
+        class = %sanitized.class,
+        screen = %sanitized.screen,
+        release = %sanitized.release,
+        frames = sanitized.frames.len(),
+        stack = %sanitized.frames.join(" | "),
+        user_id = %user.id,
+        role = %user.role,
+        request_id = %transport::request_id(),
+        "the front end reported an error"
+    );
 }
 
 #[cfg(test)]
@@ -209,10 +186,7 @@ mod tests {
         assert_eq!(sanitized.screen, "#/applications/:id");
         assert_eq!(
             sanitized.frames,
-            [
-                "at submit (http://127.0.0.1:41080/assets/index-ZXnfeADE.js:40:1234)",
-                "render@http://127.0.0.1:41080/assets/index-ZXnfeADE.js:7:21",
-            ]
+            ["assets/index-ZXnfeADE.js:40:1234", "assets/index-ZXnfeADE.js:7:21"]
         );
         let unknown = BrowserErrorReport { kind: "anything".into(), ..report() };
         assert_eq!(sanitize(&unknown), None);
@@ -221,10 +195,35 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_keeps_only_its_code_location() {
+        for (frame, kept) in [
+            (
+                "at submit (https://loans.example/assets/index-a1.js:40:12)",
+                Some("assets/index-a1.js:40:12"),
+            ),
+            (
+                "render@https://loans.example/assets/index-a1.js:7:21",
+                Some("assets/index-a1.js:7:21"),
+            ),
+            (
+                "at Eleanor Whitfield (https://loans.example/assets/index-a1.js:3:4)",
+                Some("assets/index-a1.js:3:4"),
+            ),
+            ("at eleanor@example.com:1:2", None),
+            ("at x (https://loans.example/assets/eleanor@example.com.js:1:2)", None),
+            ("at x (https://loans.example/assets/index.js?ssn=900551234:1:2)", None),
+            ("at x (https://loans.example/../../etc/passwd.js:1:2)", None),
+            ("TypeError: SSN for Eleanor Whitfield must be 9 digits", None),
+        ] {
+            assert_eq!(location(frame).as_deref(), kept, "{frame}");
+        }
+    }
+
+    #[test]
     fn a_report_is_logged_without_the_message_or_anything_a_user_typed() {
         let reporter = user();
         let logs = test_logs::capture(|| {
-            assert!(BrowserErrors::new().record(&reporter, &report()));
+            log(&reporter, &sanitize(&report()).expect("a valid report"));
         });
         assert!(logs.contains("browser_error") && logs.contains("TypeError"), "{logs}");
         assert!(logs.contains(&reporter.id.to_string()), "{logs}");
@@ -240,15 +239,5 @@ mod tests {
         ] {
             assert!(!logs.contains(value), "`{value}` was written to the log: {logs}");
         }
-    }
-
-    #[test]
-    fn reports_beyond_the_limit_are_dropped() {
-        let throttle = Throttle { limit: 2, window: Mutex::new((Instant::now(), 0)) };
-        let now = Instant::now();
-        assert!(throttle.admit(now));
-        assert!(throttle.admit(now));
-        assert!(!throttle.admit(now));
-        assert!(throttle.admit(now + Duration::from_secs(61)));
     }
 }

@@ -51,6 +51,15 @@ everyone: `DELETE FROM sessions;` as the app role inside a tenant transaction.
 ## Rotate the field-encryption key
 `docs/runbooks/key-rotation.md`: add the new key, run `api --rotate-keys`, retire the old key.
 
+## No application activity
+
+`LoanDeskNoApplicationActivity`: for three days nobody created or decided an application or
+uploaded a document (`loandesk.business.events`). On a working day that usually means users
+cannot reach or use the app rather than that there is no work. Check, in order: the API's
+readiness (`GET /health`), sign-in (`login_failed` and `rate_limited` events), the front end's
+`browser_error` events, and the per-route error rate on the RED dashboard. If the team was simply
+away, nothing needs doing; the alert clears with the next application.
+
 ## Scheduled job
 The worker runs the retention and access housekeeping pass every `LIFECYCLE_INTERVAL_SECONDS`
 (`src/extraction/lifecycle.rs`) and logs `lifecycle_pass` with what it did.
