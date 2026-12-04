@@ -2,7 +2,7 @@
   "formatVersion": "forklaunch.build.provenance.v1",
   "compiler": {
     "package": "forklaunch-core",
-    "version": "0.2.5",
+    "version": "0.3.0",
     "protocol": "forklaunch.sdk.http.v1"
   },
   "outputRoot": "application",
@@ -131,11 +131,11 @@
       },
       ".forklaunch/manifest.toml": {
         "bytes": 2302,
-        "sha256": "ff5be9be57323d93d58ccff9d235db5106240220b31aa111ab17be497d4a485c"
+        "sha256": "1946a31897a1531cbbb7fd77cd21b72f61a4228d9e1486daba1b20a794a3cbc4"
       },
       "Cargo.lock": {
-        "bytes": 131139,
-        "sha256": "8736527f48a505fe76ed00fb05c23420a9df7800591000559209c99dd07cbc24"
+        "bytes": 128239,
+        "sha256": "f281194f26387673c12fb03b4acf0142d349f3339c0ed629057b1c56138ddd22"
       },
       "Cargo.toml": {
         "bytes": 297,
@@ -147,7 +147,7 @@
       },
       "src/api/.forklaunch/contracts/Cargo.toml": {
         "bytes": 491,
-        "sha256": "c500d5912b260fda359b9a76903de9e4f1a1413e5af02dcd1f6541a8828e2e10"
+        "sha256": "33081ede4d546f43c876e07a5a29a795a9b4244d7a6c89adf59e05d96bd73f3e"
       },
       "src/api/.forklaunch/contracts/lib.rs": {
         "bytes": 2256,
@@ -155,7 +155,7 @@
       },
       "src/api/Cargo.toml": {
         "bytes": 2473,
-        "sha256": "b5b22ce82a49e06a4339c5adf06da6c4b4add1f221cde63fcfad9439a1e71ba7"
+        "sha256": "7f7725627b3561984a98e952efdd1da7a1db17c2f2a65aedf08a1534f74b4a11"
       },
       "src/api/api/controllers/applications.rs": {
         "bytes": 8360,

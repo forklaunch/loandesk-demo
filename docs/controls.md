@@ -134,13 +134,15 @@ or an organizational decision. **Partly** = true as far as stated, with the gap 
 
 `cargo audit`, `npm audit` and `pnpm audit` run in CI (`.github/workflows/checks.yml`).
 
-One advisory is excepted: RUSTSEC-2026-0459 against `libsqlite3-sys 0.37.0`. That crate is in
-`Cargo.lock` because `sqlx` 0.9.0 (the latest release) locks its optional SQLite backend whether
-or not it is enabled. LoanDesk enables only the PostgreSQL backend: `cargo tree --workspace --target all -e all -i libsqlite3-sys`
-prints nothing, and CI fails if that ever changes. It cannot be upgraded from this repository
-(`sqlx-sqlite 0.9.0` requires a version below the fixed one). The exception, its reason and when
-to remove it are in `.cargo/audit.toml`; it was accepted on 2026-11-16. `cargo audit` reports every
-other advisory and fails on it.
+No advisory is excepted (`.cargo/audit.toml` is empty). The ForkLaunch Rust crates moved from
+0.2.5 to 0.3.0, which takes `aws-config` 1.13.1 and `aws-sdk-s3` 1.159.0: that clears
+GHSA-8ffr-xgwf-xj56 (`aws-smithy-json` 0.61.9) and RUSTSEC-2026-0253 (`lru` 0.16.4). `sqlx` 0.9.1
+allows the fixed `libsqlite3-sys` (0.40.0), so the exception for RUSTSEC-2026-0459 that stood from
+2026-11-16 is gone. The SQLite backend is still in `Cargo.lock` only: `cargo tree --workspace --target all -e all -i libsqlite3-sys`
+prints nothing, and CI fails if that ever changes. `cargo audit` reports every advisory and fails
+on a vulnerability. Three crates carry "unmaintained" notices with no vulnerability (`chrono`,
+`pin-utils` before this change, `ttf-parser`); they come in through the framework and the PDF
+reader.
 
 ## Not done
 
