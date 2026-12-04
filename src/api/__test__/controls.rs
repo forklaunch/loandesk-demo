@@ -828,6 +828,32 @@ fn security_relevant_events_are_monitored_and_alertable() {
 }
 
 #[test]
+fn business_events_are_counted_and_watched() {
+    // Each domain event is counted where it happens, after its commit, so a
+    // silent drop in activity shows on the dashboard and raises an alert.
+    let metrics = read("src/api/infrastructure/dependency_metrics.rs");
+    assert!(metrics.contains("define_metric(BUSINESS_EVENTS, MetricType::Counter)"));
+    let services = read("src/api/domain/services/applications.rs")
+        + &read("src/api/domain/services/documents.rs");
+    for event in [
+        "\"application_created\", \"ok\"",
+        "\"application_decided\", outcome",
+        "\"application_exported\", \"ok\"",
+        "\"document_uploaded\", \"ok\"",
+        "\"document_downloaded\", \"ok\"",
+    ] {
+        assert!(services.contains(&format!("business_event({event})")), "{event} is not counted");
+    }
+    assert!(
+        read("src/monitoring/grafana-provisioning/dashboards/application-overview.json")
+            .contains("loandesk_business_events_total")
+    );
+    assert!(alerts().iter().any(|(name, severity, block)| name == "LoanDeskNoApplicationActivity"
+        && severity == "ticket"
+        && block.contains("loandesk_business_events_total")));
+}
+
+#[test]
 fn dashboards_are_defined_as_code() {
     let dashboards = files("src/monitoring/grafana-provisioning/dashboards", &[".json"]);
     assert!(dashboards.len() >= 2, "expected the provisioned dashboards");
@@ -892,6 +918,35 @@ fn scheduled_jobs_run_once_not_once_per_instance_and_cannot_overlap() {
     // scripts/verify-lifecycle.py holds the lock from another session and
     // checks that a pass reports `skipped`.
     assert!(read("scripts/verify-lifecycle.py").contains("pg_advisory_lock(4107, 2)"));
+}
+
+#[test]
+fn there_is_a_defined_way_to_roll_back() {
+    // scripts/rollback.sh redeploys an earlier release only when every
+    // migration since then is additive, and otherwise refuses until the
+    // database has been restored. Its classifier is run here over every
+    // migration: the two that rewrite or drop data must be refused.
+    let script = root().join("scripts/rollback.sh");
+    let mut contract = Vec::new();
+    for (name, _) in files("src/api/migrations", &[".sql"]) {
+        let output = std::process::Command::new("sh")
+            .arg(&script)
+            .arg("--classify")
+            .arg(root().join(&name))
+            .output()
+            .expect("sh runs");
+        assert!(output.status.success(), "rollback.sh --classify failed on {name}");
+        let kind = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        assert!(kind == "additive" || kind == "contract", "{name}: {kind}");
+        if kind == "contract" {
+            contract.push(name.rsplit('/').next().unwrap_or("").to_owned());
+        }
+    }
+    assert_eq!(contract, ["0002_forklaunch.sql", "0019_drop_legacy_plaintext_columns.sql"]);
+    let text = read("scripts/rollback.sh");
+    assert!(text.contains("forklaunch deploy rollback --deployment"));
+    assert!(text.contains("--data-restored"));
+    assert!(read("docs/runbooks/rollback.md").contains("scripts/rollback.sh"));
 }
 
 #[test]

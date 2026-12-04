@@ -282,20 +282,20 @@
         "sha256": "325830ca0fc51360cbfe0713be297a62129cf4b9a3ce3776253f41856fe124eb"
       },
       "src/api/domain/services/applications.rs": {
-        "bytes": 30387,
-        "sha256": "a3b3542b83e3366e1cd4afa2703479d7d26f739d6b36c342ddadf6f59b8f312f"
+        "bytes": 30631,
+        "sha256": "7044988622829aeffe4ef80d597339f6ba86439cc80b8e576b531a12039bd1d6"
       },
       "src/api/domain/services/auth.rs": {
-        "bytes": 17402,
-        "sha256": "abd382bb5f3050ffcb91113917b38d378472fae002b4760944e9b912431449f7"
+        "bytes": 18815,
+        "sha256": "76e315e882204677f7b9f69974158914fb68cd4809fc70300a70b5106b83868b"
       },
       "src/api/domain/services/browser_errors.rs": {
         "bytes": 8129,
         "sha256": "8bc6ccec2aa07c2a3936f48dc3b69234660c792ec76a0ba4c4ac4dc20e79025a"
       },
       "src/api/domain/services/documents.rs": {
-        "bytes": 17443,
-        "sha256": "d6c9f1aa0c977558db29686443c55a73413a87434c5d0252dbd0edc34d69e9f1"
+        "bytes": 17681,
+        "sha256": "e2200cd7ebed1af42fa9f6fa831c6c6f6ecb29007426a06d35dea77b1abca045"
       },
       "src/api/domain/services/health.rs": {
         "bytes": 3627,

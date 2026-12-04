@@ -48,7 +48,7 @@ or an organizational decision. **Partly** = true as far as stated, with the gap 
 | Real production data is kept separate from test environments | Met | `Settings::validate` in `src/api/config.rs` refuses demo seeding, demo secrets, plaintext connections and http origins when `APP_ENV=production` | `production_refuses_every_local_demo_allowance` |
 | Card data, cardholder-data environment | N/A | LoanDesk takes no payments and stores no card numbers: there is no cardholder data and no cardholder-data environment to segment | `this_product_has_no_payments_webhooks_realtime_connections_or_caches` |
 
-## The 77 requirements the reviewers could not decide
+## The requirements the reviewers could not decide
 
 | # | Requirement | Status | Where it is enforced | What proves it |
 | --- | --- | --- | --- | --- |
@@ -95,7 +95,7 @@ or an organizational decision. **Partly** = true as far as stated, with the gap 
 | 41 | Deleting a record also deletes its files and derived copies | Built | The purge deletes each document's stored PDF before the rows; figures and search tokens are columns of the deleted row; a rejected or abandoned upload has its file deleted too (`DocumentsService::complete_upload`, `Lifecycle::remove_unfinished_uploads`) | “deleting the record deleted its stored files”; “and the upload that was never confirmed, with both stored files”; “a file that is not a PDF is refused and removed (400)” |
 | 42 | Release artifacts are versioned | Met | Images are tagged `LOANDESK_VERSION` and built with `GIT_SHA`, which the startup log and `/health` report (`version()` in `src/api/domain/services/health.rs`); `CHANGELOG.md` | CI builds with `GIT_SHA=${{ github.sha }}` (`.github/workflows/checks.yml`). No release has been cut |
 | 43 | Production deploys need an approval or protected environment | Person | No deployment pipeline or environment exists | none in the repository |
-| 44 | There is a defined way to roll back | Met (documented, not scripted) | `docs/runbooks/rollback.md` | none beyond the document; a rollback has not been rehearsed |
+| 44 | There is a defined way to roll back | Met; Built (scripted) | `scripts/rollback.sh`: checks every migration since the target release, redeploys it with `forklaunch deploy rollback` when they are all additive, and refuses until the database is restored when one rewrote or dropped data; `docs/runbooks/rollback.md` | `there_is_a_defined_way_to_roll_back`. A rollback has not been rehearsed on an environment |
 | 45 | Staging is deployed before production | Person | The order is written down (`docs/deployment.md`, `docs/runbooks/deploy.md`); no staging environment exists | none in the repository |
 | 46 | Trace context crosses service boundaries | Met | `traceparent()` in `src/api/api/transport.rs`; `job_context` in `src/extraction/domain/services/handler.rs` | `queued_work_inherits_the_trace_of_the_request_that_started_it`, `a_job_continues_the_trace_of_the_request_that_queued_it`; “the worker's job log carries the trace id of the request that queued the job” |
 | 47 | Real-time connections work across instances | N/A | There are no WebSocket or server-sent-event connections; the page polls | `this_product_has_no_payments_webhooks_realtime_connections_or_caches` |
@@ -129,6 +129,9 @@ or an organizational decision. **Partly** = true as far as stated, with the gap 
 | 75 | Long scheduled runs cannot overlap themselves | Built | The pass holds its lock for its whole duration; a tick that comes due meanwhile is dropped (`MissedTickBehavior::Skip`) | as 36 |
 | 76 | Batch endpoints limit how many items one request may carry | Met | There is no batch endpoint. Pages are at most 100; an application has at most 20 owners and 50 documents | “an oversized page request is refused (400)”; “an application with more than 20 owners is refused (400)” |
 | 77 | Only safe failures are retried | Met | The worker retries only failures that can pass (storage, database); an unreadable PDF is marked failed and acknowledged; a redelivered job that already finished does nothing (`Outcome` in `src/extraction/domain/services/handler.rs`). The browser retries nothing by itself | “retrying with the same Idempotency-Key returns the same application”; “confirming the same upload twice is harmless” |
+| 78 | Key business events are counted | Built | `loandesk.business.events` (`business_event` in `src/api/infrastructure/dependency_metrics.rs`), counted after each commit: applications created and decided (approved or declined), documents uploaded and downloaded, exports. The worker counts extraction outcomes (`loandesk.extraction.jobs`). Panel on `application-overview.json`; `LoanDeskNoApplicationActivity` alerts after three quiet days | `business_events_are_counted_and_watched` |
+| 79 | Session cookies are HttpOnly, Secure and SameSite | Met | `session_cookie` in `src/api/domain/services/auth.rs`: `HttpOnly; SameSite=Strict; Path=/`, and `Secure` wherever `COOKIE_SECURE` is on, which `Settings::validate` requires in production and for a hosted demo | `session_cookies_are_http_only_secure_and_same_site`, `production_refuses_every_local_demo_allowance` |
+| 80 | Shared state is not kept in one instance's memory | Built | Rate-limit buckets and the browser-error allowance moved from per-instance memory to `rate_limit_buckets` in PostgreSQL (`src/api/api/rate_limit.rs`) | `shared_state_is_kept_in_the_database_not_in_process_memory`; “the limit is still refused after the API restarts” |
 
 ## Dependencies with known vulnerabilities
 
