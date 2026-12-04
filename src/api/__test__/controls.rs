@@ -870,6 +870,70 @@ fn scheduled_jobs_run_once_not_once_per_instance_and_cannot_overlap() {
 }
 
 #[test]
+fn shared_state_is_kept_in_the_database_not_in_process_memory() {
+    // State that another API or worker instance needs (sessions, rate-limit
+    // buckets, the job queue, the schedule's lock) lives in PostgreSQL or
+    // object storage. In-process memory holds only what may differ per
+    // instance: the compiled regexes, the metrics exporter, the per-request
+    // slot, the drain flag, a request's own disclosure buffer.
+    let shapes = [
+        "Mutex<HashMap",
+        "RwLock<HashMap",
+        "Mutex<BTreeMap",
+        "RwLock<BTreeMap",
+        "Mutex<(Instant",
+        "DashMap",
+        "static mut ",
+        "lazy_static!",
+        "thread_local!",
+    ];
+    let allowed_statics = [
+        ("src/shared/src/figures.rs", "static RE: OnceLock<[Regex; 3]>"),
+        (
+            "src/api/infrastructure/dependency_metrics.rs",
+            "static COLLECTOR: OnceLock<OpenTelemetryCollector>",
+        ),
+        ("src/api/api/web.rs", "static WEB: Dir<'_>"),
+        ("src/api/api/transport.rs", "static SLOT: Arc<Slot>"),
+    ];
+    for dir in ["src/api", "src/extraction", "src/shared"] {
+        for (name, text) in files(dir, &[".rs"]) {
+            if name.contains("/sdk/") || name.contains("__test__") {
+                continue;
+            }
+            for shape in shapes {
+                assert!(
+                    !text.contains(shape),
+                    "{name} keeps `{shape}` in process memory; other instances cannot see it"
+                );
+            }
+            for line in text.lines().map(str::trim) {
+                if line.starts_with("static ") || line.starts_with("pub static ") {
+                    assert!(
+                        allowed_statics
+                            .iter()
+                            .any(|(file, item)| *file == name && line.contains(item)),
+                        "{name}: `{line}` is module-level state; keep shared state in the database"
+                    );
+                }
+            }
+        }
+    }
+    // The rate limits, which used to be per-instance memory, are rows in the
+    // shared table, taken in one statement.
+    let limits = read("src/api/api/rate_limit.rs");
+    assert!(limits.contains("INSERT INTO rate_limit_buckets"));
+    assert!(
+        read("src/api/migrations/0020_rate_limit_buckets.sql")
+            .contains("CREATE TABLE rate_limit_buckets")
+    );
+    assert!(read("src/api/domain/services/browser_errors.rs").contains("RateLimiter::new"));
+    // verify-lifecycle.py restarts the API in the middle of a burst and
+    // checks the limit still holds, as it would on a second instance.
+    assert!(read("scripts/verify-lifecycle.py").contains("still refused after the API restarts"));
+}
+
+#[test]
 fn this_product_has_no_payments_webhooks_realtime_connections_or_caches() {
     // Requirements about card data, payment keys, payment network isolation,
     // webhooks (incoming and outgoing), consent for optional processing,

@@ -10,14 +10,19 @@
 //!   access review ([`EXPENSIVE_OPERATIONS`]).
 //!
 //! A refused request gets 429 and is logged as the named event `rate_limited`.
-//! Buckets live in the memory of one API instance, so with N instances a
-//! caller can spend up to N times the limit; that keeps the API stateless and
-//! is the usual trade for a limit that needs no shared store. The limit that
-//! must hold exactly, five wrong passwords per account, is kept in PostgreSQL.
-use std::{
-    collections::HashMap,
-    sync::Mutex,
-    time::{Duration, Instant},
+//!
+//! Buckets are rows in PostgreSQL (`rate_limit_buckets`, migration 0020), not
+//! memory: every API instance takes from the same bucket, so a caller gets the
+//! same allowance however many instances serve them, and a restart does not
+//! hand out a fresh one. Taking a token is one statement (an upsert that
+//! refills and spends in the same row update), so two instances cannot both
+//! spend the last token. Rows hold a keyed HMAC of the caller, not the user id
+//! or address itself (`Vault::rate_limit_caller`). The limit that must hold
+//! per account, five wrong passwords, is kept on the user row
+//! (`AuthService::login`).
+use crate::{
+    error::{Result, storage},
+    persistence::Db,
 };
 
 /// Route names (as declared in the contracts) that cost noticeably more than
@@ -37,55 +42,50 @@ pub const EXPENSIVE_OPERATIONS: [&str; 11] = [
     "Record Access Review",
 ];
 
-/// Buckets kept before idle ones are dropped.
-const MAX_BUCKETS: usize = 10_000;
+/// Refills the bucket for the time since it was last counted, takes one
+/// token when at least one is there, and returns the row only then. `$4` is
+/// the capacity and the refill per minute. A first request inserts a full
+/// bucket less the token it takes.
+pub const TAKE_TOKEN: &str = "INSERT INTO rate_limit_buckets AS bucket (tenant_id, limiter, caller, tokens, updated_at)
+     VALUES ($1, $2, $3, $4 - 1, now())
+     ON CONFLICT (tenant_id, limiter, caller) DO UPDATE
+        SET tokens = LEAST($4, bucket.tokens + EXTRACT(EPOCH FROM now() - bucket.updated_at)::float8 * $4 / 60.0) - 1,
+            updated_at = now()
+      WHERE bucket.tenant_id = $1
+        AND LEAST($4, bucket.tokens + EXTRACT(EPOCH FROM now() - bucket.updated_at)::float8 * $4 / 60.0) >= 1
+     RETURNING tokens";
 
-struct Bucket {
-    tokens: f64,
-    updated: Instant,
-}
-
-/// A token bucket per key: `per_minute` requests may be made at once, and the
-/// allowance refills at `per_minute` per minute.
+/// A token bucket per caller, kept in the database: `per_minute` requests may
+/// be made at once, and the allowance refills at `per_minute` per minute.
+#[derive(Debug, Clone, Copy)]
 pub struct RateLimiter {
+    name: &'static str,
     per_minute: u32,
-    buckets: Mutex<HashMap<String, Bucket>>,
 }
 
 impl RateLimiter {
-    pub fn new(per_minute: u32) -> Self {
-        Self { per_minute, buckets: Mutex::new(HashMap::new()) }
+    pub const fn new(name: &'static str, per_minute: u32) -> Self {
+        Self { name, per_minute }
     }
 
-    /// Takes one token for `key`. False when the bucket is empty.
-    pub fn allow(&self, key: &str) -> bool {
-        self.allow_at(key, Instant::now())
+    pub const fn name(&self) -> &'static str {
+        self.name
     }
 
-    fn allow_at(&self, key: &str, now: Instant) -> bool {
-        let capacity = f64::from(self.per_minute);
-        let mut buckets = self.buckets.lock().expect("rate limit lock");
-        if buckets.len() >= MAX_BUCKETS && !buckets.contains_key(key) {
-            // Drop buckets that have been idle long enough to be full again.
-            buckets.retain(|_, bucket| {
-                now.saturating_duration_since(bucket.updated) < Duration::from_secs(60)
-            });
-            if buckets.len() >= MAX_BUCKETS {
-                // Still full of active callers: refuse new ones rather than grow.
-                return false;
-            }
-        }
-        let bucket =
-            buckets.entry(key.to_owned()).or_insert(Bucket { tokens: capacity, updated: now });
-        let elapsed = now.saturating_duration_since(bucket.updated).as_secs_f64();
-        bucket.tokens = (bucket.tokens + elapsed * capacity / 60.0).min(capacity);
-        bucket.updated = now;
-        if bucket.tokens >= 1.0 {
-            bucket.tokens -= 1.0;
-            true
-        } else {
-            false
-        }
+    /// Takes one token for `caller`. `Ok(false)` when the bucket is empty.
+    pub async fn allow(&self, db: &Db, caller: &str) -> Result<bool> {
+        let key = db.vault().rate_limit_caller(caller)?;
+        let mut tx = db.tx().await?;
+        let taken: Option<f64> = sqlx::query_scalar(TAKE_TOKEN)
+            .bind(db.tenant().to_string())
+            .bind(self.name)
+            .bind(key)
+            .bind(f64::from(self.per_minute.max(1)))
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage("take rate-limit token"))?;
+        tx.commit().await.map_err(storage("take rate-limit token"))?;
+        Ok(taken.is_some())
     }
 }
 
@@ -106,36 +106,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn public_and_expensive_endpoints_are_rate_limited_per_caller() {
-        let limiter = RateLimiter::new(3);
-        let start = Instant::now();
-        // Three at once, then refused.
-        assert!((0..3).all(|_| limiter.allow_at("203.0.113.7", start)));
-        assert!(!limiter.allow_at("203.0.113.7", start));
-        // Another caller has their own allowance.
-        assert!(limiter.allow_at("203.0.113.8", start));
-        // One token comes back every 20 seconds (3 per minute), not sooner.
-        assert!(!limiter.allow_at("203.0.113.7", start + Duration::from_secs(19)));
-        assert!(limiter.allow_at("203.0.113.7", start + Duration::from_secs(21)));
-        assert!(!limiter.allow_at("203.0.113.7", start + Duration::from_secs(22)));
-        // An idle caller never banks more than the limit.
-        let later = start + Duration::from_secs(3600);
-        assert!((0..3).all(|_| limiter.allow_at("203.0.113.7", later)));
-        assert!(!limiter.allow_at("203.0.113.7", later));
-    }
-
-    #[test]
-    fn the_bucket_table_cannot_grow_without_bound() {
-        let limiter = RateLimiter::new(1);
-        let start = Instant::now();
-        for caller in 0..MAX_BUCKETS {
-            assert!(limiter.allow_at(&caller.to_string(), start));
-        }
-        // Full of callers seen this minute: a new one is refused.
-        assert!(!limiter.allow_at("new", start + Duration::from_secs(1)));
-        // A minute later the idle buckets are dropped and there is room again.
-        assert!(limiter.allow_at("new", start + Duration::from_secs(120)));
-        assert!(limiter.buckets.lock().unwrap().len() <= 1);
+    fn a_token_is_taken_in_one_statement_on_the_shared_table() {
+        // One statement refills and spends, so concurrent instances cannot
+        // both take the last token, and it is the only place a bucket changes.
+        assert!(TAKE_TOKEN.starts_with("INSERT INTO rate_limit_buckets"));
+        assert!(TAKE_TOKEN.contains("ON CONFLICT (tenant_id, limiter, caller) DO UPDATE"));
+        assert!(TAKE_TOKEN.contains(">= 1"));
+        assert!(TAKE_TOKEN.contains("RETURNING tokens"));
+        assert_eq!(TAKE_TOKEN.matches(';').count(), 0);
+        let limiter = RateLimiter::new("login", 60);
+        assert_eq!(limiter.name(), "login");
     }
 
     #[test]

@@ -53,6 +53,7 @@ pub struct Members {
     pub filename: ProtectedMember,
     pub mfa_secret: ProtectedMember,
     search_token: ProtectedMember,
+    rate_limit_caller: ProtectedMember,
 }
 impl Members {
     fn resolve() -> FrameworkResult<Self> {
@@ -72,6 +73,13 @@ impl Members {
                 ComplianceLevel::Pii,
             )?
             .with_equality_index(IndexNormalization::TrimLowercase),
+            rate_limit_caller: ProtectedMember::new(
+                "RateLimitBucket",
+                "caller",
+                "rate-limit-caller-v1",
+                ComplianceLevel::Pii,
+            )?
+            .with_equality_index(IndexNormalization::Exact),
         })
     }
 }
@@ -299,6 +307,20 @@ impl Vault {
 
     fn token(&self, word: &str) -> Result<String> {
         Ok(self.tokens(word)?.swap_remove(0))
+    }
+
+    /// The key a rate-limit bucket is stored under for one caller (a user id
+    /// or a client address): a keyed HMAC under the active key, so the table
+    /// never holds an address and a row cannot be traced back without the key.
+    pub fn rate_limit_caller(&self, caller: &str) -> Result<String> {
+        self.members
+            .rate_limit_caller
+            .query(&self.key, self.tenant, ProtectedQuery::Equal(caller))
+            .map_err(storage("derive rate-limit key"))?
+            .values()
+            .first()
+            .cloned()
+            .ok_or_else(|| unavailable("derive rate-limit key"))
     }
 
     /// Keyed tokens stored beside encrypted text so it stays searchable by

@@ -75,6 +75,22 @@ fn denial_message(role: &str, allowed: &[String]) -> &'static str {
     }
 }
 
+/// Which per-user limit refuses this request, if any. Each takes a token from
+/// the caller's bucket in the shared table (`api::rate_limit`).
+async fn refused_limit(
+    state: &AppState,
+    caller: &str,
+    expensive: bool,
+) -> Result<Option<&'static str>, AppError> {
+    if !state.limits.requests.allow(&state.db, caller).await? {
+        return Ok(Some(state.limits.requests.name()));
+    }
+    if expensive && !state.limits.expensive.allow(&state.db, caller).await? {
+        return Ok(Some(state.limits.expensive.name()));
+    }
+    Ok(None)
+}
+
 #[derive(Clone, Copy)]
 pub struct SessionCookiePolicy;
 
@@ -112,12 +128,9 @@ impl EndpointPolicy<AppState> for SessionCookiePolicy {
         // Per-user limits, before any work is done for the request.
         let caller = user.id.to_string();
         let expensive = EXPENSIVE_OPERATIONS.contains(&route.name.as_str());
-        let refused = if !state.limits.requests.allow(&caller) {
-            Some("requests")
-        } else if expensive && !state.limits.expensive.allow(&caller) {
-            Some("expensive")
-        } else {
-            None
+        let refused = match refused_limit(state, &caller, expensive).await {
+            Ok(refused) => refused,
+            Err(error) => return Err(error.into_endpoint()),
         };
         if let Some(limit) = refused {
             tracing::warn!(

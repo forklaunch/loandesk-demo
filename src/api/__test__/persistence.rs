@@ -163,23 +163,25 @@ fn legacy_plaintext_columns_are_dropped_and_only_after_the_backfill() {
     }
     // `api --migrate` applies migrations up to LAST_EXPAND_MIGRATION, runs the
     // re-encryption, and only then the rest. So nothing up to that point may
-    // remove anything, and the first migration after it must refuse to run
-    // while plaintext is left.
+    // remove anything, the first migration after it is the one that drops the
+    // emptied columns and must refuse to run while plaintext is left, and the
+    // ones after that only add again.
     let migrations = migrations();
     for (file, sql) in &migrations {
         let version: i64 = file[..4].parse().expect("migration files start with a 4-digit version");
         let removes = statements(sql).iter().any(|statement| statement.contains("DROP COLUMN"));
         assert_eq!(
             removes,
-            version > LAST_EXPAND_MIGRATION,
-            "{file}: columns may only be dropped after the backfill (after {LAST_EXPAND_MIGRATION:04})"
+            version == LAST_EXPAND_MIGRATION + 1,
+            "{file}: columns are dropped only by the contract step after the backfill ({:04})",
+            LAST_EXPAND_MIGRATION + 1
         );
         if removes {
             assert!(sql.contains("RAISE EXCEPTION"), "{file} must refuse to drop readable data");
             assert!(sql.contains("lock_timeout"), "{file} must not queue behind long readers");
         }
     }
-    assert_eq!(migrations.len(), usize::try_from(LAST_EXPAND_MIGRATION).unwrap() + 1);
+    assert!(migrations.len() > usize::try_from(LAST_EXPAND_MIGRATION).unwrap());
 }
 
 #[test]

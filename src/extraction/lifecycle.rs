@@ -10,7 +10,9 @@
 //!    entry in the audit trail, written in the same transaction as the delete.
 //! 2. **Unfinished uploads.** Upload grants that were never confirmed are
 //!    removed together with whatever reached object storage.
-//! 3. **Expired sessions** are deleted.
+//! 3. **Expired sessions** are deleted, and so are rate-limit buckets nobody
+//!    has used for ten minutes (a bucket is full again after one, so removing
+//!    it changes no one's allowance; it only keeps the table small).
 //! 4. **Stale accounts.** Accounts unused for `ACCESS_STALE_DAYS` are disabled
 //!    and their sessions ended (or only reported, with
 //!    `ACCESS_STALE_ACTION=flag`). The last usable admin is never disabled.
@@ -191,6 +193,7 @@ pub struct Report {
     pub files_deleted: u64,
     pub unfinished_uploads_removed: u64,
     pub sessions_removed: u64,
+    pub rate_limit_buckets_removed: u64,
     pub stale_accounts: u64,
     pub accounts_disabled: u64,
     pub access_review_overdue: bool,
@@ -207,6 +210,7 @@ impl Report {
             "files_deleted": self.files_deleted,
             "unfinished_uploads_removed": self.unfinished_uploads_removed,
             "sessions_removed": self.sessions_removed,
+            "rate_limit_buckets_removed": self.rate_limit_buckets_removed,
             "stale_accounts": self.stale_accounts,
             "accounts_disabled": self.accounts_disabled,
             "access_review_overdue": self.access_review_overdue,
@@ -440,6 +444,23 @@ impl Lifecycle {
         Ok(())
     }
 
+    async fn remove_idle_rate_limit_buckets(&self, totals: &mut Report) -> Result<(), StepFailed> {
+        let mut tx = begin_tenant_transaction(&self.pool, &self.tenant)
+            .await
+            .map_err(failed("begin rate-limit clean-up"))?;
+        totals.rate_limit_buckets_removed = sqlx::query(
+            "DELETE FROM rate_limit_buckets
+              WHERE tenant_id = $1 AND updated_at < now() - interval '10 minutes'",
+        )
+        .bind(self.tenant.id())
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("delete idle rate-limit buckets"))?
+        .rows_affected();
+        tx.commit().await.map_err(failed("commit rate-limit clean-up"))?;
+        Ok(())
+    }
+
     /// Accounts unused for longer than the stale period. With
     /// `StaleAction::Disable` they are disabled and their sessions ended, each
     /// with a `user_disabled` audit entry, except that the most recently used
@@ -604,6 +625,7 @@ impl Lifecycle {
             self.purge(Expired::Undecided, config.undecided_application_days, &mut totals).await,
             self.remove_unfinished_uploads(&mut totals).await,
             self.remove_expired_sessions(&mut totals).await,
+            self.remove_idle_rate_limit_buckets(&mut totals).await,
             self.review_stale_accounts(&mut totals).await,
             self.remind(&mut totals).await,
         ];
@@ -624,6 +646,7 @@ impl Lifecycle {
             files_deleted = totals.files_deleted,
             unfinished_uploads_removed = totals.unfinished_uploads_removed,
             sessions_removed = totals.sessions_removed,
+            rate_limit_buckets_removed = totals.rate_limit_buckets_removed,
             stale_accounts = totals.stale_accounts,
             accounts_disabled = totals.accounts_disabled,
             access_review_overdue = totals.access_review_overdue,

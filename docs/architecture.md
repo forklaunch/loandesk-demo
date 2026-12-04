@@ -62,7 +62,7 @@ See `docs/data-classification.md`. Classification is declared on the stored mode
 | Retry limit and jittered delay | `infrastructure/extraction_queue.rs` (`retry_delays`), `WORKER_MAX_ATTEMPTS`, `WORKER_BACKOFF_SECONDS` |
 | Indexes built without blocking writes | `src/api/migrations/0003` to `0014`, checked by `src/api/__test__/persistence.rs` |
 | Browser error reports | `frontend/src/errorReporting.ts`, `domain/services/browser_errors.rs` |
-| Rate limits (sign-in per address, requests and expensive operations per user) | `api/rate_limit.rs`, applied in `api/transport.rs` and `api/policy.rs` |
+| Rate limits (sign-in per address, requests and expensive operations per user), shared by every instance | `api/rate_limit.rs` (buckets in `rate_limit_buckets`), applied in `api/transport.rs` and `api/policy.rs` |
 | Closed request schemas (unknown fields refused) | `unknown_fields = "deny"` in `domain/schemas/*` |
 | Password change ends every session | `AuthService::change_password` |
 | Disabled accounts, access review, audit trail for admins | `domain/services/users.rs` |

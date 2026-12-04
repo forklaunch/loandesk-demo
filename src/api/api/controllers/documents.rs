@@ -91,10 +91,16 @@ pub async fn send_content(
         Ok(user) => user,
         Err(error) => return error.into_response(),
     };
-    if !state.limits.expensive.allow(&user.id.to_string()) {
-        return AppError::TooManyRequests("Too many requests. Wait a moment and try again.".into())
+    match state.limits.expensive.allow(&state.db, &user.id.to_string()).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return AppError::TooManyRequests(
+                "Too many requests. Wait a moment and try again.".into(),
+            )
             .into_endpoint()
             .into_response();
+        }
+        Err(error) => return error.into_endpoint().into_response(),
     }
     let declared_pdf = parts
         .headers
