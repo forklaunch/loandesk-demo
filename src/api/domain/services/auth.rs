@@ -136,19 +136,28 @@ impl AuthService {
         .await
         .map_err(storage("look up user"))?;
 
+        // A locked account gets the same answer as a wrong password or an
+        // unknown email, after the same hash work, so the response never says
+        // that the account exists or is locked. The lock is in the log and the
+        // audit trail.
         if let Some(row) = &found {
             let locked_until: Option<DateTime<Utc>> = row.get("locked_until");
             if locked_until.is_some_and(|until| until > Utc::now()) {
                 let id: Uuid = row.get("id");
+                let (password, hash) = (input.password, self.dummy_hash.as_ref().clone());
+                let _ =
+                    tokio::task::spawn_blocking(move || crypto::verify_password(&password, &hash))
+                        .await
+                        .map_err(storage("verify password"))?;
+                self.db.audit(&mut tx, Some(id), "login_refused_locked", Some(id), None).await?;
+                tx.commit().await.map_err(storage("record refused sign-in"))?;
                 tracing::warn!(
                     event = "login_rate_limited",
                     user_id = %id,
                     request_id = %transport::request_id(),
                     "sign-in refused: account is temporarily locked"
                 );
-                return Err(AppError::TooManyRequests(
-                    "Too many failed sign-in attempts. Try again in a few minutes.".into(),
-                ));
+                return Err(AppError::Unauthorized(INVALID_LOGIN.into()));
             }
         }
 
@@ -172,7 +181,7 @@ impl AuthService {
             .is_some_and(|row| row.get::<Option<DateTime<Utc>>, _>("disabled_at").is_some());
         if ok && disabled {
             let id: Uuid = found.as_ref().expect("a disabled account was found").get("id");
-            self.db.audit(&mut tx, Some(id), "login_refused_disabled", None, None).await?;
+            self.db.audit(&mut tx, Some(id), "login_refused_disabled", Some(id), None).await?;
             tx.commit().await.map_err(storage("record refused sign-in"))?;
             tracing::warn!(
                 event = "login_refused_disabled",

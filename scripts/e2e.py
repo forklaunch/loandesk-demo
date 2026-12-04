@@ -422,6 +422,16 @@ def main():
     status, _, _ = tester.call("POST", "/api/auth/logout")
     check(status == 200 and tester.call("GET", "/api/auth/me")[0] == 401, "signing out ends the session (401 afterwards)")
 
+    # --- lockout does not reveal the account ----------------------------------
+    # Five wrong passwords lock the account. The answer to the next attempt,
+    # even with the right password, is the same one an unknown email gets.
+    unknown = Client().login("nobody-else@loandesk.demo", "wrong-password-123")
+    for _ in range(5):
+        Client().login(email, "wrong-password-123")
+    locked = Client().login(email, new_password, totp(enrolment["secret"]))
+    check(locked[0] == unknown[0] == 401 and locked[1]["error"] == unknown[1]["error"], "a locked account gets the same answer as an unknown email (401)")
+    check(len([e for e in admin.call("GET", "/api/audit-log?limit=100")[1] if e["action"] == "login_refused_locked" and e["entity_id"] == user["id"]]) >= 1, "and the refusal is in the audit trail, naming the account")
+
     print(f"\n{passed} checks passed against {BASE}")
 
 
