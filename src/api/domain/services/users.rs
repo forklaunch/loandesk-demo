@@ -82,16 +82,11 @@ fn role(value: &str) -> Result<&str> {
     ROLES.iter().find(|role| **role == value).copied().ok_or_else(|| bad("Choose a valid role"))
 }
 
-/// Cursor for (full_name, id) ordering: hex of the name, then the id.
-fn encode_cursor(name: &str, id: &str) -> String {
-    format!("{}.{id}", hex::encode(name.as_bytes()))
-}
-fn decode_cursor(cursor: &str) -> Result<(String, Uuid)> {
-    let invalid = || bad("That page link is no longer valid");
-    let (name, id) = cursor.split_once('.').ok_or_else(invalid)?;
-    let name =
-        String::from_utf8(hex::decode(name).map_err(|_| invalid())?).map_err(|_| invalid())?;
-    Ok((name, Uuid::parse_str(id).map_err(|_| invalid())?))
+/// The cursor of the user list is the id of the last user on the page and
+/// nothing else: the page after it is found from that row's (full_name, id),
+/// so no name travels in the URL.
+fn decode_cursor(cursor: &str) -> Result<Uuid> {
+    Uuid::parse_str(cursor).map_err(|_| bad("That page link is no longer valid"))
 }
 
 impl UsersService {
@@ -104,16 +99,17 @@ impl UsersService {
     pub async fn list(&self, query: PageQuery) -> Result<(Vec<User>, Option<String>)> {
         let limit = query.limit.into_option().unwrap_or(DEFAULT_PAGE).clamp(1, 100);
         let after = query.cursor.into_option().map(|cursor| decode_cursor(&cursor)).transpose()?;
-        let (after_name, after_id) = after.unzip();
         let mut tx = self.db.tx().await?;
         let rows = sqlx::query(
             "SELECT id, email, full_name, role, created_at, last_login_at, disabled_at FROM users
-             WHERE ($1::text IS NULL OR (full_name, id) > ($1, $2))
-             ORDER BY full_name, id LIMIT $3",
+             WHERE tenant_id = $3
+               AND ($1::uuid IS NULL
+                    OR (full_name, id) > (SELECT full_name, id FROM users WHERE tenant_id = $3 AND id = $1))
+             ORDER BY full_name, id LIMIT $2",
         )
-        .bind(after_name)
-        .bind(after_id)
+        .bind(after)
         .bind(limit + 1)
+        .bind(self.db.tenant().to_string())
         .fetch_all(&mut *tx)
         .await
         .map_err(storage("list users"))?;
@@ -121,7 +117,7 @@ impl UsersService {
         let mut users: Vec<User> = rows.iter().map(user).collect();
         let next = if users.len() > usize::try_from(limit).unwrap_or(usize::MAX) {
             users.pop();
-            users.last().map(|last| encode_cursor(&last.full_name, &last.id))
+            users.last().map(|last| last.id.clone())
         } else {
             None
         };
@@ -511,11 +507,20 @@ mod tests {
     }
 
     #[test]
-    fn cursors_round_trip_and_reject_tampering() {
+    fn the_user_list_cursor_is_an_opaque_id_with_no_name_in_it() {
         let id = Uuid::new_v4();
-        let cursor = encode_cursor("Maya Chen", &id.to_string());
-        assert_eq!(decode_cursor(&cursor).unwrap(), ("Maya Chen".to_owned(), id));
+        assert_eq!(decode_cursor(&id.to_string()).unwrap(), id);
+        // The old form carried the name (hex) in the URL; it is refused now.
+        assert!(decode_cursor(&format!("{}.{id}", hex::encode("Maya Chen"))).is_err());
         assert!(decode_cursor("not-a-cursor").is_err());
-        assert!(decode_cursor("zz.00000000-0000-0000-0000-000000000000").is_err());
+        let source = include_str!("users.rs");
+        let list = source
+            .split("pub async fn list(")
+            .nth(1)
+            .unwrap()
+            .split("pub async fn create(")
+            .next()
+            .unwrap();
+        assert!(list.contains("last.id.clone()") && !list.contains("hex::encode"));
     }
 }
