@@ -2,8 +2,10 @@ use crate::{
     api::{
         controllers::documents::{
             complete_upload,
-            contract::{Bindings, CompleteUpload, DownloadDocument, ReadContent, RequestUpload},
-            download_document, read_content, request_upload,
+            contract::{
+                Bindings, CompleteUpload, DownloadDocument, ReadContent, RequestUpload, SendContent,
+            },
+            download_document, read_content, request_upload, send_content,
         },
         policy::SessionCookiePolicy,
     },
@@ -18,6 +20,7 @@ pub fn mount(router: ContractRouter<AppState>) -> Result<ContractRouter<AppState
             SessionCookiePolicy,
             download_document,
         ),
+        send_content: SendContent::bind_authorized(SessionCookiePolicy, send_content),
         read_content: ReadContent::bind_authorized(SessionCookiePolicy, read_content),
     }
     .mount(router)

@@ -170,8 +170,8 @@
         "sha256": "a6a8c794e1328c390a67816f22d255e4e6d11aa5c378d7073fde2670070de67e"
       },
       "src/api/api/controllers/documents.rs": {
-        "bytes": 8371,
-        "sha256": "1fc4acc7285044635e474f1b4d148848d63262631de1c9c6cde0a40b5770ea83"
+        "bytes": 7068,
+        "sha256": "b220d3a635f3983a034346bb43cd262789297369ac6238369b6b84c23d2da7b2"
       },
       "src/api/api/controllers/health.rs": {
         "bytes": 2915,
@@ -194,8 +194,8 @@
         "sha256": "81025a0bca7eddddd32122304e320d4f15ea08eff961a9f54889d048be68d951"
       },
       "src/api/api/rate_limit.rs": {
-        "bytes": 5667,
-        "sha256": "c922c64456d7348b76952faf25c7cd8db7c6355b7168844705294bc624129842"
+        "bytes": 5696,
+        "sha256": "87161634917f72e7ee02bdb49ea228370c7f44b5809c11fdb1e01bac01e5ed64"
       },
       "src/api/api/routes/applications.rs": {
         "bytes": 1333,
@@ -210,16 +210,16 @@
         "sha256": "79117be92ef470b482cd93a1e6beeacee65a31f1dbd496f0c4ba4efa058b82c2"
       },
       "src/api/api/routes/documents.rs": {
-        "bytes": 924,
-        "sha256": "0b6afe0e40bfc1b947468e7d2a4e7204be517547c50f4ae868f1b6e60a0c02af"
+        "bytes": 1069,
+        "sha256": "252540fb5689365a6e81a067f68c82157b27db1b738abb456bc2262969c196cf"
       },
       "src/api/api/routes/health.rs": {
         "bytes": 554,
         "sha256": "2db865ab7eed1a2d321dffc3c11be361d5e966b9a74a221bb3cb3e45196fa095"
       },
       "src/api/api/routes/mod.rs": {
-        "bytes": 885,
-        "sha256": "4022cc47b9ff31d43b5b5c292326adda25eb7af5f509cab213fd7729936f9e8b"
+        "bytes": 606,
+        "sha256": "99223e333a1e805e9ee439289c6bc3f26e338707a64ce8789a9da834f08dfe40"
       },
       "src/api/api/routes/users.rs": {
         "bytes": 1396,
@@ -409,41 +409,41 @@
       "sha256": "780873c2f890fb57cc7582c99ffd04ac7e34badace59b5aaddd4dc0dc592e54f"
     },
     "src/api/sdk/rust/generated/client.rs": {
-      "bytes": 201903,
-      "sha256": "3f5ed0843e73e9f690fad884951750f2318d3e9250a6c1dcb37562104b181ed6"
+      "bytes": 208109,
+      "sha256": "8de95e00f2adcdd9be5ad61f890fb5b41fe254260a2d8232d7672028bb407201"
     },
     "src/api/sdk/rust/generated/models.rs": {
-      "bytes": 85901,
-      "sha256": "a604091941a5102dc2dcc337991d7af313dea4021ab3b1f078113628e9f9788d"
+      "bytes": 87628,
+      "sha256": "e446004f9c9220d5e3abe790482b314bbac822bd9cf6f82509a89e66035653b6"
     },
     "src/api/sdk/rust/generated/schemas.rs": {
       "bytes": 31308,
       "sha256": "d30371260dd5e3a579dc656802bfe5cf07b8545019a71b32ea2f77a14d6807a5"
     },
     "src/api/sdk/typescript/bindings.json": {
-      "bytes": 509008,
-      "sha256": "1b518928360571cc9612d9b2d327885003a43721f4dc52f6c9276d578edbe627"
+      "bytes": 524485,
+      "sha256": "2ef0f600e88ae60b96cceef5e1f9f489014888b4dc43e243c24d4e53f315a23c"
     },
     "src/api/sdk/typescript/contract.json": {
-      "bytes": 221727,
-      "sha256": "3ed49815680b2c28760ffb40db9f774fccb01b92521de0685f6ca9a43a272511"
+      "bytes": 228771,
+      "sha256": "dd218bfc5263e79f31f5e2f609a56f1bcbd049836e3efec2cc98735b43ff1f46"
     },
     "src/api/sdk/typescript/index.ts": {
       "bytes": 31,
       "sha256": "24534d0c1d94e30ffc78a0fe1f2b241a15b05c63382c2c29a27b9294aae561e9"
     },
     "src/api/sdk/typescript/openapi.json": {
-      "bytes": 271139,
-      "sha256": "ab3b72d115aebcf5ae7640269c1724c17fccb673415578bd916f7abc4aee47a2"
+      "bytes": 278181,
+      "sha256": "c7e86bbac58b6c473793e0e4e932a61ad421314244ac0f4e7a04cd917916f45d"
     },
     "src/api/sdk/typescript/sdk.ts": {
-      "bytes": 28147,
-      "sha256": "08e5f7ae8a6c4353ec25d96a8c872e744e4d3678369a5e4723fc9d153c2d19fe"
+      "bytes": 28895,
+      "sha256": "6f5b5acafadd7c5dd063712e35d1571b5958883b67ce2bf4533136c3b2c5df88"
     }
   },
   "graph": {
-    "canonicalSha256": "72ad8f594ab88002c24d54e10555971eed14d724020cc8c0a1bf2d047736ac09",
-    "operations": 30,
+    "canonicalSha256": "c81f5a551b6d54c98f08a926d263a3229123bfe7cab35511225778cba772c23d",
+    "operations": 31,
     "sdkTargets": [
       "rust",
       "typescript"

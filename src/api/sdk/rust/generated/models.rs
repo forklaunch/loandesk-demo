@@ -1279,6 +1279,20 @@ pub struct SearchRequest {
     ::serde::Serialize,
     ::serde::Deserialize
 )]
+#[serde(deny_unknown_fields)]
+pub struct SendDocumentContentParams {
+    #[serde(deserialize_with = "deserialize_required_field")]
+    #[serde(rename = "id")]
+    pub id: SendDocumentContentParamsField0,
+}
+#[derive(
+    ::std::fmt::Debug,
+    ::std::clone::Clone,
+    ::std::default::Default,
+    ::std::cmp::PartialEq,
+    ::serde::Serialize,
+    ::serde::Deserialize
+)]
 pub struct SessionUser {
     #[serde(deserialize_with = "deserialize_required_field")]
     #[serde(rename = "email")]
@@ -1457,6 +1471,7 @@ pub type RevealOwnerSsnParamsField1 = String;
 pub type SearchApplicationsRequestBody = SearchRequest;
 pub type SearchApplicationsResponseItem = Application;
 pub type SearchApplicationsResponseItemRisk = Risk;
+pub type SendDocumentContentParamsField0 = String;
 pub type SetUserRoleParamsField0 = String;
 pub type SetUserRoleRequestBody = SetRole;
 pub type SignInRequestBody = LoginRequest;
@@ -2083,6 +2098,40 @@ impl fmt::Debug for DownloadDocumentRequest {
 #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
 pub enum DownloadDocumentResponses {
     Status200(Box<DownloadGrant>),
+    Status400(Box<EndpointFailure>),
+    Status401(Box<EndpointFailure>),
+    Status403(Box<EndpointFailure>),
+    Status404(Box<EndpointFailure>),
+    Status408(Box<EndpointFailure>),
+    Status409(Box<EndpointFailure>),
+    Status413(Box<EndpointFailure>),
+    Status415(Box<EndpointFailure>),
+    Status429(Box<EndpointFailure>),
+    Status500(Box<EndpointFailure>),
+    Status502(Box<EndpointFailure>),
+    Status503(Box<EndpointFailure>),
+}
+#[derive(Default, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+pub struct SendDocumentContentRequest {
+    pub params: SendDocumentContentParams,
+    pub query: BTreeMap<String, String>,
+    pub headers: BTreeMap<String, String>,
+    pub body: Option<Vec<u8>>,
+}
+impl fmt::Debug for SendDocumentContentRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SendDocumentContentRequest")
+            .field("params", &"<redacted>")
+            .field("query", &"<redacted>")
+            .field("headers", &"<redacted>")
+            .field("has_body", &self.body.is_some())
+            .finish_non_exhaustive()
+    }
+}
+#[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+pub enum SendDocumentContentResponses {
+    Status200(Box<DocumentAccepted>),
     Status400(Box<EndpointFailure>),
     Status401(Box<EndpointFailure>),
     Status403(Box<EndpointFailure>),

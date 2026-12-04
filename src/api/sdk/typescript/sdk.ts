@@ -716,6 +716,29 @@ export type DownloadDocumentResponse =
     >
   | ForkLaunchSdkResponse<Omit<ForkLaunchErrorResponses, 200 | 400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 429 | 500 | 502 | 503>>;
 
+export type SendDocumentContentRequest = ForkLaunchSdkRequest<
+  {
+    "id": string
+  },
+  never,
+  Uint8Array | ArrayBuffer | Blob,
+  ForkLaunchHeaders
+>;
+
+export type SendDocumentContentResponse =
+  | {
+      code: 200;
+      status: 200;
+      contentType: 'application/json';
+      response: DocumentAccepted;
+    }
+  | ForkLaunchSdkResponse<
+      Record<400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 429 | 500 | 502 | 503, EndpointFailure>,
+      never,
+      Record<number, 'application/json'>
+    >
+  | ForkLaunchSdkResponse<Omit<ForkLaunchErrorResponses, 200 | 400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 429 | 500 | 502 | 503>>;
+
 export type ReadDocumentContentRequest = ForkLaunchSdkRequest<
   {
     "id": string
@@ -1031,6 +1054,7 @@ export type ApiSdkClient = {
     requestDocumentUpload: (input: RequestDocumentUploadRequest) => Promise<RequestDocumentUploadResponse>;
     completeDocumentUpload: (input: CompleteDocumentUploadRequest) => Promise<CompleteDocumentUploadResponse>;
     downloadDocument: (input: DownloadDocumentRequest) => Promise<DownloadDocumentResponse>;
+    sendDocumentContent: (input: SendDocumentContentRequest) => Promise<SendDocumentContentResponse>;
     readDocumentContent: (input: ReadDocumentContentRequest) => Promise<ReadDocumentContentResponse>;
     getReadiness: (input?: GetReadinessRequest) => Promise<GetReadinessResponse>;
     getLiveness: (input?: GetLivenessRequest) => Promise<GetLivenessResponse>;
