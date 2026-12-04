@@ -286,8 +286,8 @@
         "sha256": "945a7d7bc801fc27e00d781419705c21bf47703402d12ce4298f370043162147"
       },
       "src/api/domain/services/auth.rs": {
-        "bytes": 23926,
-        "sha256": "019e510e5829e6088f6f8330cd59c5ffd5bcc1a78569fbc4c8aa7de14ebab294"
+        "bytes": 24580,
+        "sha256": "f25e38c7de2071a539905d41c67a956bf5fb1af699b407724fcc707420b80fbf"
       },
       "src/api/domain/services/browser_errors.rs": {
         "bytes": 8129,

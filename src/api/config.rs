@@ -214,10 +214,25 @@ fn flag(name: &str) -> Result<Option<bool>> {
     }
 }
 
+/// Whether this process runs as production. `APP_ENV=production` says so
+/// explicitly; so does `NODE_ENV=production`, which the ForkLaunch platform
+/// sets for every deployed service, unless the deployment is the hosted demo
+/// (`HOSTED_DEMO=true`), which has its own, equally strict, checks. A
+/// deployment that forgets `APP_ENV` is therefore still production: nothing
+/// a laptop allows (demo seeding, generated secrets, API docs, insecure
+/// cookies, plaintext connections) can reach it by omission.
+pub fn production_mode(app_env: Option<&str>, node_env: Option<&str>, hosted_demo: bool) -> bool {
+    app_env == Some("production") || (node_env == Some("production") && !hosted_demo)
+}
+
 impl Settings {
     pub fn from_env() -> Result<Self> {
-        let production = config::optional::<String>("APP_ENV")?.as_deref() == Some("production");
         let hosted_demo = flag("HOSTED_DEMO")?.unwrap_or(false);
+        let production = production_mode(
+            config::optional::<String>("APP_ENV")?.as_deref(),
+            config::optional::<String>("NODE_ENV")?.as_deref(),
+            hosted_demo,
+        );
         Ok(Self {
             production,
             hosted_demo,
@@ -413,6 +428,29 @@ mod tests {
                 .validate(&https(), false)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_platform_deployment_is_production_even_without_app_env() {
+        // The platform sets NODE_ENV=production on every deployed service.
+        assert!(production_mode(None, Some("production"), false));
+        assert!(production_mode(Some("development"), Some("production"), false));
+        assert!(production_mode(Some("production"), None, false));
+        // The hosted demo is checked as a hosted demo, not as production.
+        assert!(!production_mode(None, Some("production"), true));
+        // A laptop: nothing says production.
+        assert!(!production_mode(None, None, false));
+        assert!(!production_mode(Some("development"), Some("development"), false));
+        // And production refuses every local allowance (see the test below).
+        let deployed = Settings {
+            production: production_mode(None, Some("production"), false),
+            ..production()
+        };
+        assert!(!deployed.serves_api_docs());
+        assert!(
+            Settings { seed_demo: true, ..deployed.clone() }.validate(&https(), false).is_err()
+        );
+        assert!(Settings { demo_secrets: true, ..deployed }.validate(&https(), false).is_err());
     }
 
     #[test]

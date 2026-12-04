@@ -76,11 +76,35 @@ pub fn plaintext_development(allow: Option<&str>, hosted_demo: Option<&str>) -> 
     }
 }
 
+/// A deployed environment refuses the plaintext allowance outright: the
+/// platform sets `NODE_ENV=production` on every deployed service, and
+/// `APP_ENV=production` says the same explicitly.
+pub fn plaintext_development_in(
+    allow: Option<&str>,
+    hosted_demo: Option<&str>,
+    app_env: Option<&str>,
+    node_env: Option<&str>,
+) -> Option<bool> {
+    let deployed = app_env == Some("production") || node_env == Some("production");
+    match plaintext_development(allow, hosted_demo)? {
+        true if deployed => None,
+        allowed => Some(allowed),
+    }
+}
+
 /// `plaintext_development` for this process's environment.
 pub fn plaintext_development_allowed() -> BlueprintResult<bool> {
     let allow: Option<String> = config::optional("WORKER_ALLOW_PLAINTEXT_DEVELOPMENT")?;
     let hosted: Option<String> = config::optional("HOSTED_DEMO")?;
-    plaintext_development(allow.as_deref(), hosted.as_deref()).ok_or_else(rejected)
+    let app_env: Option<String> = config::optional("APP_ENV")?;
+    let node_env: Option<String> = config::optional("NODE_ENV")?;
+    plaintext_development_in(
+        allow.as_deref(),
+        hosted.as_deref(),
+        app_env.as_deref(),
+        node_env.as_deref(),
+    )
+    .ok_or_else(rejected)
 }
 
 /// Transport admission is separate from payload encryption. Remote brokers
@@ -158,6 +182,11 @@ mod tests {
         assert_eq!(plaintext_development(Some("true"), Some("true")), None, "refused");
         assert_eq!(plaintext_development(Some("yes"), None), None);
         assert_eq!(plaintext_development(Some("true"), Some("maybe")), None);
+        // A deployed service never gets plaintext, whatever the allowance says.
+        assert_eq!(plaintext_development_in(Some("true"), None, None, Some("production")), None);
+        assert_eq!(plaintext_development_in(Some("true"), None, Some("production"), None), None);
+        assert_eq!(plaintext_development_in(None, None, None, Some("production")), Some(false));
+        assert_eq!(plaintext_development_in(Some("true"), None, None, None), Some(true));
     }
     #[test]
     fn producer_rejects_revisions_outside_javascript_safe_range() {
