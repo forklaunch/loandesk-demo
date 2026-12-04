@@ -1233,7 +1233,9 @@ fn every_test_the_controls_page_names_exists() {
             checked += 1;
         } else {
             assert!(
-                tests.contains(&format!("\"{reference}\"")) || migrations.contains(reference),
+                tests.contains(&format!("\"{reference}\""))
+                    || tests.contains(&format!("'{reference}'"))
+                    || migrations.contains(reference),
                 "docs/controls.md names `{reference}`, which is neither a test nor a name in the code"
             );
         }
