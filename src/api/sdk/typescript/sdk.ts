@@ -43,6 +43,32 @@ export type AccessReviewRecorded = {
 
 export type AccessReviewUsersItem = AccessReviewEntry;
 
+export type AccountExport = {
+  account: AccountRecord;
+  activity: Array<AuditEntry>;
+  activity_truncated: boolean;
+  applications: Array<ApplicationLink>;
+  exported_at: Date;
+  open_sessions: Array<Date>
+};
+
+export type AccountExportAccount = AccountRecord;
+
+export type AccountExportActivityItem = AuditEntry;
+
+export type AccountExportApplicationsItem = ApplicationLink;
+
+export type AccountRecord = {
+  created_at: Date;
+  email: string;
+  full_name: string;
+  id: string;
+  last_login_at?: Date | null;
+  mfa_enabled: boolean;
+  password_changed_at?: Date | null;
+  role: string
+};
+
 export type ApiApiAccessReviewResponseUsersItem = AccessReviewUsersItem;
 
 export type ApiApiCreateApplicationBodyOwnersItem = NewApplicationOwnersItem;
@@ -54,6 +80,12 @@ export type ApiApiExportApplicationResponseApplicationRisk = ApplicationExportAp
 export type ApiApiExportApplicationResponseDocumentsItem = ApplicationExportDocumentsItem;
 
 export type ApiApiExportApplicationResponseOwnersItem = ApplicationExportOwnersItem;
+
+export type ApiApiExportMyDataResponseAccount = AccountExportAccount;
+
+export type ApiApiExportMyDataResponseActivityItem = AccountExportActivityItem;
+
+export type ApiApiExportMyDataResponseApplicationsItem = AccountExportApplicationsItem;
 
 export type ApiApiGetApplicationResponseApplication = ApplicationDetailApplication;
 
@@ -136,6 +168,12 @@ export type ApplicationExportApplicationRisk = Risk;
 export type ApplicationExportDocumentsItem = Document;
 
 export type ApplicationExportOwnersItem = Owner;
+
+export type ApplicationLink = {
+  id: string;
+  reference: string;
+  relation: string
+};
 
 export type AuditEntry = {
   action: string;
@@ -555,6 +593,27 @@ export type CurrentUserResponse =
       status: 200;
       contentType: 'application/json';
       response: SessionUser;
+    }
+  | ForkLaunchSdkResponse<
+      Record<400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 429 | 500 | 502 | 503, EndpointFailure>,
+      never,
+      Record<number, 'application/json'>
+    >
+  | ForkLaunchSdkResponse<Omit<ForkLaunchErrorResponses, 200 | 400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 429 | 500 | 502 | 503>>;
+
+export type ExportMyDataRequest = ForkLaunchSdkRequest<
+  never,
+  never,
+  never,
+  ForkLaunchHeaders
+>;
+
+export type ExportMyDataResponse =
+  | {
+      code: 200;
+      status: 200;
+      contentType: 'application/json';
+      response: AccountExport;
     }
   | ForkLaunchSdkResponse<
       Record<400 | 401 | 403 | 404 | 408 | 409 | 413 | 415 | 429 | 500 | 502 | 503, EndpointFailure>,
@@ -1047,6 +1106,7 @@ export type ApiSdkClient = {
     signIn: (input: SignInRequest) => Promise<SignInResponse>;
     signOut: (input?: SignOutRequest) => Promise<SignOutResponse>;
     currentUser: (input?: CurrentUserRequest) => Promise<CurrentUserResponse>;
+    exportMyData: (input?: ExportMyDataRequest) => Promise<ExportMyDataResponse>;
     startTwoFactorEnrolment: (input?: StartTwoFactorEnrolmentRequest) => Promise<StartTwoFactorEnrolmentResponse>;
     confirmTwoFactorEnrolment: (input: ConfirmTwoFactorEnrolmentRequest) => Promise<ConfirmTwoFactorEnrolmentResponse>;
     changePassword: (input: ChangePasswordRequest) => Promise<ChangePasswordResponse>;

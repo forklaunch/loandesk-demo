@@ -7,7 +7,13 @@ use crate::{
     config::Settings,
     domain::{
         crypto,
-        schemas::auth::{ChangePassword, LoginRequest, MfaEnrolment, Ok as OkBody, SessionUser},
+        schemas::{
+            auth::{
+                AccountExport, AccountRecord, ApplicationLink, ChangePassword, LoginRequest,
+                MfaEnrolment, Ok as OkBody, SessionUser,
+            },
+            users::AuditEntry,
+        },
         services::MIN_PASSWORD_LEN,
         totp,
     },
@@ -21,6 +27,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 const MAX_FAILED_LOGINS: i32 = 5;
+/// Newest audit entries included in a person's own export.
+pub const MAX_EXPORTED_ACTIVITY: i64 = 1000;
+/// Applications listed in a person's own export.
+const MAX_EXPORTED_APPLICATIONS: i64 = 1000;
 const LOCKOUT_MINUTES: i32 = 15;
 /// One answer for a wrong password, an unknown email and a wrong or missing
 /// two-factor code, so the response never says which accounts exist.
@@ -356,6 +366,110 @@ impl AuthService {
             "password changed; every earlier session ended"
         );
         Ok(OkBody { ok: true })
+    }
+
+    /// Everything held about the signed-in user, in one JSON document: the
+    /// account, open sessions, the applications they created or decided (id
+    /// and reference), and their own audit entries, newest first, at most
+    /// `MAX_EXPORTED_ACTIVITY`. The export itself is audited. Each part is
+    /// read with a bound, so the response stays small whatever the history.
+    pub async fn export_own_data(&self, user: &CurrentUser) -> Result<AccountExport> {
+        let tenant = self.db.tenant().to_string();
+        let mut tx = self.db.tx().await?;
+        let account = sqlx::query(
+            "SELECT u.email, u.full_name, u.role, u.created_at, u.last_login_at,
+                    u.password_changed_at, m.confirmed_at IS NOT NULL AS mfa_enabled
+               FROM users u LEFT JOIN user_mfa m ON m.user_id = u.id AND m.tenant_id = $1
+              WHERE u.tenant_id = $1 AND u.id = $2",
+        )
+        .bind(&tenant)
+        .bind(user.id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(storage("export account"))?
+        .ok_or(AppError::NotFound)?;
+        let open_sessions: Vec<DateTime<Utc>> = sqlx::query_scalar(
+            "SELECT expires_at FROM sessions
+              WHERE tenant_id = $1 AND user_id = $2 AND expires_at > now()
+              ORDER BY expires_at DESC LIMIT 100",
+        )
+        .bind(&tenant)
+        .bind(user.id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(storage("export sessions"))?;
+        let applications = sqlx::query(
+            "SELECT id, reference, CASE WHEN created_by = $2 THEN 'created' ELSE 'decided' END AS relation
+               FROM applications
+              WHERE tenant_id = $1 AND (created_by = $2 OR decided_by = $2)
+              ORDER BY created_at DESC, id DESC LIMIT $3",
+        )
+        .bind(&tenant)
+        .bind(user.id)
+        .bind(MAX_EXPORTED_APPLICATIONS)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(storage("export applications"))?;
+        let mut activity: Vec<AuditEntry> = sqlx::query(
+            "SELECT id, at, user_id, action, entity_id, detail, request_id FROM audit_log
+              WHERE tenant_id = $1 AND user_id = $2 ORDER BY id DESC LIMIT $3",
+        )
+        .bind(&tenant)
+        .bind(user.id)
+        .bind(MAX_EXPORTED_ACTIVITY + 1)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(storage("export activity"))?
+        .iter()
+        .map(|row| AuditEntry {
+            id: row.get("id"),
+            at: super::applications::wire_time(row.get("at")),
+            user_id: row.get::<Option<Uuid>, _>("user_id").map(|id| id.to_string()),
+            action: row.get("action"),
+            entity_id: row.get::<Option<Uuid>, _>("entity_id").map(|id| id.to_string()),
+            detail: row.get("detail"),
+            request_id: row.get("request_id"),
+        })
+        .collect();
+        let activity_truncated =
+            activity.len() > usize::try_from(MAX_EXPORTED_ACTIVITY).unwrap_or(usize::MAX);
+        activity.truncate(usize::try_from(MAX_EXPORTED_ACTIVITY).unwrap_or(usize::MAX));
+        self.db.audit(&mut tx, Some(user.id), "account_exported", Some(user.id), None).await?;
+        tx.commit().await.map_err(storage("export account"))?;
+        tracing::info!(
+            event = "account_exported",
+            user_id = %user.id,
+            request_id = %transport::request_id(),
+            "a user exported their own data"
+        );
+        Ok(AccountExport {
+            exported_at: super::applications::wire_time(Utc::now()),
+            account: AccountRecord {
+                id: user.id.to_string(),
+                email: account.get("email"),
+                full_name: account.get("full_name"),
+                role: account.get("role"),
+                mfa_enabled: account.get("mfa_enabled"),
+                created_at: super::applications::wire_time(account.get("created_at")),
+                last_login_at: account
+                    .get::<Option<DateTime<Utc>>, _>("last_login_at")
+                    .map(super::applications::wire_time),
+                password_changed_at: account
+                    .get::<Option<DateTime<Utc>>, _>("password_changed_at")
+                    .map(super::applications::wire_time),
+            },
+            open_sessions: open_sessions.into_iter().map(super::applications::wire_time).collect(),
+            applications: applications
+                .iter()
+                .map(|row| ApplicationLink {
+                    id: row.get::<Uuid, _>("id").to_string(),
+                    reference: row.get("reference"),
+                    relation: row.get("relation"),
+                })
+                .collect(),
+            activity,
+            activity_truncated,
+        })
     }
 
     pub async fn mfa_enrol(&self, user: &CurrentUser) -> Result<MfaEnrolment> {

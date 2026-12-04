@@ -480,6 +480,21 @@ fn a_person_s_data_can_be_exported_in_a_machine_readable_format() {
     {
         assert!(schema.contains(&format!("\"{field}\"")), "the export lost `{field}`");
     }
+    // A staff member's own data, for every signed-in person: no path id, so
+    // it can only ever be the caller's; audited (`account_exported`).
+    let mine = route("Export My Data");
+    assert_eq!(mine.method.as_str(), "GET");
+    assert_eq!(mine.access, AccessLevel::Authenticated);
+    assert!(mine.request.params.is_empty(), "no user id in the path: it is the caller's");
+    let schema = success_schemas(&mine);
+    for field in ["account", "open_sessions", "applications", "activity", "activity_truncated"] {
+        assert!(schema.contains(&format!("\"{field}\"")), "the own-data export lost `{field}`");
+    }
+    for absent in ["password_hash", "secret_ciphertext", "\"ssn\"", "ssn_last4"] {
+        assert!(!schema.contains(absent), "the own-data export includes {absent}");
+    }
+    assert!(api::api::rate_limit::EXPENSIVE_OPERATIONS.contains(&"Export My Data"));
+    assert!(include_str!("../domain/services/auth.rs").contains("\"account_exported\""));
 }
 
 #[test]

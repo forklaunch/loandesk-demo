@@ -297,6 +297,16 @@ def main():
     check("900551234" not in json.dumps(trail) and "Yarborough" not in json.dumps(trail), "audit entries hold identifiers and action names, never the values")
     status, _, _ = maya.call("GET", "/api/audit-log")
     check(status == 403, "only admins can read the audit trail (403)")
+    status, mine, _ = maya.call("GET", "/api/auth/me/export")
+    check(
+        status == 200 and mine["account"]["email"] == "maya.chen@loandesk.demo" and mine["open_sessions"]
+        and any(a["id"] == created["id"] and a["relation"] == "created" for a in mine["applications"])
+        and any(e["action"] == "application_created" and e["entity_id"] == created["id"] for e in mine["activity"])
+        and all(e["user_id"] == maya_id for e in mine["activity"]),
+        "a person's own data comes out as JSON: account, sessions, applications and their own activity",
+    )
+    check("password" not in json.dumps(mine["account"]).replace("password_changed_at", "") and "900551234" not in json.dumps(mine), "with no password hash and no borrower data")
+    check(Client().call("GET", "/api/auth/me/export")[0] == 401, "and only for the signed-in person (401 anonymous)")
 
     # --- upload, extraction, download ---------------------------------------
     with open(SAMPLE, "rb") as handle:
