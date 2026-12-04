@@ -1257,6 +1257,24 @@ pub struct ReadDocumentContentResponseHeaders {
     ::serde::Deserialize
 )]
 #[serde(deny_unknown_fields)]
+pub struct RequestDocumentUploadHeaders {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_field",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    #[serde(rename = "idempotency-key")]
+    pub idempotency_key: Option<RequestDocumentUploadHeadersField0>,
+}
+#[derive(
+    ::std::fmt::Debug,
+    ::std::clone::Clone,
+    ::std::default::Default,
+    ::std::cmp::PartialEq,
+    ::serde::Serialize,
+    ::serde::Deserialize
+)]
+#[serde(deny_unknown_fields)]
 pub struct RequestDocumentUploadParams {
     #[serde(deserialize_with = "deserialize_required_field")]
     #[serde(rename = "id")]
@@ -1582,6 +1600,7 @@ pub type ListUsersResponseItem = User;
 pub type NewApplicationOwnersItem = NewOwner;
 pub type ReadDocumentContentParamsField0 = String;
 pub type ReportBrowserErrorRequestBody = BrowserErrorReport;
+pub type RequestDocumentUploadHeadersField0 = String;
 pub type RequestDocumentUploadParamsField0 = String;
 pub type RequestDocumentUploadRequestBody = NewDocument;
 pub type RevealOwnerSsnParamsField0 = String;
@@ -2155,7 +2174,7 @@ pub enum ReportBrowserErrorResponses {
 pub struct RequestDocumentUploadRequest<T = RequestDocumentUploadRequestBody> {
     pub params: RequestDocumentUploadParams,
     pub query: BTreeMap<String, String>,
-    pub headers: BTreeMap<String, String>,
+    pub headers: RequestDocumentUploadHeaders,
     pub body: Option<T>,
 }
 impl<T> Default for RequestDocumentUploadRequest<T> {

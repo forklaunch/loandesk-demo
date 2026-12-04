@@ -50,4 +50,7 @@ pub struct StoredDocument {
     pub total_debt: Option<i64>,
     #[compliance(level = "none", nullable)]
     pub request_id: Option<String>,
+    /// Client-supplied Idempotency-Key of the upload request.
+    #[compliance(level = "none", nullable)]
+    pub idempotency_key: Option<String>,
 }

@@ -181,9 +181,11 @@ pub async fn run() -> Result<(), Box<dyn Error>> {
         lifecycle.abort();
         let result = result?;
         if retention.is_some() {
-            println!(
-                "retention stopped: completed_purged={} failed_purged={}",
-                result.retention.completed_purged, result.retention.failed_purged
+            tracing::info!(
+                event = "retention_stopped",
+                completed_purged = result.retention.completed_purged,
+                failed_purged = result.retention.failed_purged,
+                "queue retention stopped"
             );
         }
         let summary = result.worker;

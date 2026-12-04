@@ -2620,7 +2620,7 @@ impl Client {
             method: "POST",
             url: format!("{}{}", self.runtime.base_url(), path),
             query: input.query,
-            headers: input.headers,
+            headers: runtime::request_fields(&input.headers)?,
             body: input.body,
             body_bytes: None,
             multipart: None,

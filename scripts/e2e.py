@@ -234,10 +234,21 @@ def main():
     status, again, _ = new_application(maya, name, key)
     check(status == 201 and again == created, "retrying with the same Idempotency-Key returns the same application")
     check(len(find(maya, name)) == 1, "the retry did not create a duplicate")
+    status, spare, _ = new_application(maya, f"E2E Retry {key[:8]} LLC")
+    grant_key = str(uuid.uuid4())
+    body = {"doc_type": "financial_statement", "filename": "retry.pdf", "size_bytes": 1000}
+    first = maya.call("POST", f"/api/applications/{spare['id']}/documents", body, {"Idempotency-Key": grant_key})
+    again = maya.call("POST", f"/api/applications/{spare['id']}/documents", body, {"Idempotency-Key": grant_key})
+    check(first[0] == again[0] == 201 and first[1]["id"] == again[1]["id"], "retrying an upload request with the same Idempotency-Key returns the same document")
+    other = maya.call("POST", f"/api/applications/{spare['id']}/documents", body, {"Idempotency-Key": str(uuid.uuid4())})
+    check(other[0] == 201 and other[1]["id"] != first[1]["id"], "while a new key starts a new upload")
     status, body, _ = new_application(priya, "Not allowed LLC")
     check(status == 403 and "relationship managers" in body["error"], "a credit officer cannot create an application (403)")
     status, body, _ = maya.call("POST", "/api/applications", {"legal_name": "x", "ein": "12", "address": "a", "industry": "i", "requested_amount": 1, "purpose": "p", "owners": []})
     check(status == 400 and body["error"] == "EIN must be 9 digits, like 12-3456789", "validation errors keep their specific message (400)")
+    owner = {"full_name": "Quentin Yarborough", "ssn": "900-55", "date_of_birth": "1975-02-03", "ownership_percent": 100}
+    status, body, _ = maya.call("POST", "/api/applications", {"legal_name": "Name Check LLC", "ein": "12-3456789", "address": "1 Main St", "industry": "Retail", "requested_amount": 1000, "purpose": "p", "owners": [owner]})
+    check(status == 400 and body["error"] == "Owner 1: SSN must be 9 digits" and "Yarborough" not in body["error"], "an owner's validation error names the form position, not the person (400)")
     check(len(find(maya, "zebracorn")) >= 1 and len(find(maya, "yarbor")) >= 1, "new applications are searchable by purpose and owner-name prefix")
 
     # --- strict input: unknown fields, privileged fields, array size -----------

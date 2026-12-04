@@ -219,5 +219,8 @@ sign-on, an audit-log screen, field encryption of staff email and name, backups
 Regenerate them with:
 
 ```sh
-docker compose run --rm --no-deps --entrypoint /app/bin/api -u "$(id -u)" -v "$PWD/sample-docs:/out" loans-service gen-samples /out
+cargo run -p shared --example gen_samples -- sample-docs
 ```
+
+The generator is a developer tool, not part of the API or worker binaries: nothing a deployed
+service runs writes files to its own disk. Uploaded and seeded documents go to object storage.

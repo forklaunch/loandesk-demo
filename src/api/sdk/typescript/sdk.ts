@@ -713,7 +713,9 @@ export type RequestDocumentUploadRequest = ForkLaunchSdkRequest<
   },
   never,
   NewDocument,
-  ForkLaunchHeaders
+  {
+    "idempotency-key"?: string
+  } & ForkLaunchHeaders
 >;
 
 export type RequestDocumentUploadResponse =

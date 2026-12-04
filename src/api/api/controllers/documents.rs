@@ -9,6 +9,7 @@ use crate::{
     api::policy::CurrentUser,
     domain::schemas::{
         IdPath,
+        applications::IdempotencyHeaders,
         documents::{DocumentAccepted, DownloadGrant, NewDocument, UploadGrant},
     },
     error::AppError,
@@ -22,11 +23,16 @@ type ById<B> = RequestFields<B, NoFields, NoFields, IdPath>;
 pub async fn request_upload(
     State(state): State<AppState>,
     user: CurrentUser,
-    request: ById<NewDocument>,
+    request: RequestFields<NewDocument, NoFields, IdempotencyHeaders, IdPath>,
 ) -> Result<UploadGrant, EndpointError> {
     state
         .documents
-        .request_upload(&user, &request.path.id, request.body)
+        .request_upload(
+            &user,
+            &request.path.id,
+            request.body,
+            request.headers.idempotency_key.into_option(),
+        )
         .await
         .map_err(AppError::into_endpoint)
 }
@@ -69,6 +75,7 @@ pub async fn read_content(
 pub mod contract {
     use crate::domain::schemas::{
         IdPath,
+        applications::IdempotencyHeaders,
         documents::{DocumentAccepted, DownloadGrant, NewDocument, UploadGrant},
     };
     use forklaunch_core::contract::{
@@ -88,13 +95,14 @@ pub mod contract {
     }
 
     #[access(Protected)]
-    pub fn request_upload()
-    -> Endpoint<Fields<JsonBody<NewDocument>, NoFields, NoFields, IdPath>, JsonBody<UploadGrant>>
-    {
+    pub fn request_upload() -> Endpoint<
+        Fields<JsonBody<NewDocument>, NoFields, IdempotencyHeaders, IdPath>,
+        JsonBody<UploadGrant>,
+    > {
         roles(
             Endpoint::new(
                 "Request Document Upload",
-                "Issue a grant to upload one PDF (20 MB at most) directly to object storage",
+                "Issue a grant to upload one PDF (20 MB at most) directly to object storage; an Idempotency-Key header makes retries safe",
                 HttpMethod::Post,
                 "/api/applications/:id/documents",
                 201,

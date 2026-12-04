@@ -8115,7 +8115,7 @@
       "contract": {
         "name": "Request Document Upload",
         "operationName": "requestDocumentUpload",
-        "summary": "Issue a grant to upload one PDF (20 MB at most) directly to object storage",
+        "summary": "Issue a grant to upload one PDF (20 MB at most) directly to object storage; an Idempotency-Key header makes retries safe",
         "method": "POST",
         "path": "/api/applications/:id/documents",
         "openapiPath": "/api/applications/{id}/documents",
@@ -8134,7 +8134,20 @@
             }
           ],
           "query": [],
-          "headers": [],
+          "headers": [
+            {
+              "name": "idempotency-key",
+              "schema": {
+                "name": "IdempotencyHeadersidempotency-key",
+                "jsonSchema": {
+                  "type": "string",
+                  "minLength": 8,
+                  "maxLength": 100
+                }
+              },
+              "required": false
+            }
+          ],
           "body": {
             "kind": "json",
             "schema": {
