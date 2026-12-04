@@ -414,20 +414,45 @@ fn no_secrets_are_hardcoded_in_source() {
             ".env.example sets {unset}"
         );
     }
-    // Two things in the repository look like credentials and are not secrets;
-    // both are local-only and refused or absent in production:
-    // - DEMO_PASSWORD's default, the documented password of the seeded demo
-    //   logins (README). Seeding is refused when APP_ENV=production.
-    // - `minioadmin`, the MinIO image's public default, in the optional
-    //   `observability` profile's telemetry store (generated ForkLaunch
-    //   monitoring configs). That store holds traces, metrics and logs only.
-    assert!(compose.contains("DEMO_PASSWORD: ${DEMO_PASSWORD:-loandesk-demo-2026}"));
+    // The demo sign-in password is generated with the other local secrets
+    // (scripts/demo-secrets.sh); nothing in the repository supplies one.
+    // One thing still looks like a credential and is not a secret: `minioadmin`,
+    // the MinIO image's public default, in the optional `observability`
+    // profile's telemetry store (generated ForkLaunch monitoring configs). That
+    // store holds traces, metrics and logs only and exists only on a laptop.
+    assert!(compose.contains("DEMO_PASSWORD: ${DEMO_PASSWORD:-}"));
+    assert!(read("scripts/demo-secrets.sh").contains("make demo_password"));
+    assert!(
+        read("scripts/demo-env.sh").contains("export DEMO_PASSWORD=\"$(cat $s/demo_password)\"")
+    );
     assert!(read("src/api/config.rs").contains("demo logins would be seeded"));
-    // The public demo copy keeps demo logins but never that password: the
-    // constant in config.rs exists only to refuse it (docs/hosting.md).
+    let configuration = [".yaml", ".yml", ".env", ".example", ".sh", ".py", "Dockerfile"];
+    for (name, text) in application_sources() {
+        if !configuration.iter().any(|kind| name.ends_with(kind)) {
+            continue;
+        }
+        for line in text.lines() {
+            for after in line.split("DEMO_PASSWORD").skip(1) {
+                let Some(value) = after.strip_prefix(['=', ':']) else { continue };
+                assert!(
+                    !value.trim_start().starts_with(|c: char| c.is_ascii_alphanumeric()),
+                    "{name} sets a demo password: `{line}`"
+                );
+            }
+        }
+    }
+    // A hosted copy refuses the password earlier versions published; only its
+    // digest is kept, to recognise it (docs/hosting.md).
     let config = read("src/api/config.rs");
-    assert!(config.contains("pub const PUBLIC_DEMO_PASSWORD: &str = \"loandesk-demo-2026\";"));
-    assert!(config.contains("DEMO_PASSWORD is the public password from this repository"));
+    assert!(config.contains("pub const PUBLISHED_DEMO_PASSWORD_SHA256: &str"));
+    assert!(config.contains("DEMO_PASSWORD is the password this repository once published"));
+    let published = ["loandesk", "demo", "2026"].join("-");
+    for (name, text) in application_sources() {
+        assert!(!text.contains(&published), "{name} still holds the published password");
+    }
+    for doc in ["README.md", "docs/hosting.md", "docs/controls.md", ".env.example"] {
+        assert!(!read(doc).contains(&published), "{doc} still holds the published password");
+    }
     assert!(!compose.contains("HOSTED_DEMO"), "the local stack is never a hosted demo");
     let hosting = read("docs/hosting.md");
     for setting in ["HOSTED_DEMO", "DEMO_PASSWORD", "PUBLIC_ORIGIN", "DATABASE_URL", "S3_BUCKET"] {

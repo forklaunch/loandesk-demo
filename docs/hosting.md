@@ -78,7 +78,7 @@ Application scope (both parts must have the same value):
 | `WORKER_MAX_ATTEMPTS` | `3` |
 | `WORKER_BACKOFF_SECONDS` | `5` |
 
-`loans-service`: `DEMO_PASSWORD` (secret, 12+ characters, not the README's); `SEED_DEMO_DATA=true`
+`loans-service`: `DEMO_PASSWORD` (secret, 12+ characters, not the one this repository once published); `SEED_DEMO_DATA=true`
 (the release carries `true` as its default).
 
 `loans-worker`: nothing that is not already a default in the release (`WORKER_CONCURRENCY=2`,
@@ -206,7 +206,7 @@ Example values are placeholders. Never commit or paste a real one.
 | `HOST`, `PORT`, `PROTOCOL`, `VERSION`, `DOCS_PATH`, `RUST_LOG` | Image | `0.0.0.0`, `8000`, `http`, `v1`, `/docs`, `info` | Defaults in `Dockerfile.rust`. The platform does not set them and routes to port 8000 when `PORT` is not stored. `RUST_LOG` is required at startup. |
 | `HOSTED_DEMO` | Us | `true` | |
 | `SEED_DEMO_DATA` | Us | `true` | Creates the demo logins and applications on an empty database. |
-| `DEMO_PASSWORD` | Us (secret) | `<12+ characters, not the README's>` | Password of every seeded demo login. |
+| `DEMO_PASSWORD` | Us (secret) | `<12+ characters, not the once-published one>` | Password of every seeded demo login. |
 | `TENANT_ID` | Us | `<uuid>` | Same value on both parts. |
 | `STORAGE_ENCRYPTION_NAMESPACE` | Us | `loandesk-records` | Same value on both parts. |
 | `ENCRYPTION_KEY_ID` | Us | `primary` | Same value on both parts. |
@@ -317,6 +317,6 @@ binaries were run with no nginx against a throwaway PostgreSQL and MinIO, both w
 the platform's variable names and its database URL form (`sslmode=verify-full&sslrootcert=/app/certs/rds-global-bundle.pem`,
 with a test CA in that file's place), roles created the way the platform's provisioning task creates
 them, and `HOSTED_DEMO=true`. With `curl` and a cookie jar: load `/`, sign in with the supplied
-`DEMO_PASSWORD` (the README's password is refused), create an application, upload
+`DEMO_PASSWORD` (the once-published password is refused), create an application, upload
 `sample-docs/cedar-ridge-financial-statement.pdf`, wait for the worker's figures, download the file
 and compare it byte for byte. Also: each refusal listed under "Settings".

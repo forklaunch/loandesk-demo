@@ -15,6 +15,7 @@ import http.cookiejar
 import json
 import os
 import struct
+import subprocess
 import sys
 import time
 import urllib.error
@@ -22,7 +23,21 @@ import urllib.request
 import uuid
 
 BASE = os.environ.get("LOANDESK_URL", "http://127.0.0.1:41080").rstrip("/")
-PASSWORD = os.environ.get("DEMO_PASSWORD", "loandesk-demo-2026")
+def demo_password():
+    """The seeded logins' password: DEMO_PASSWORD, or the one the local stack generated."""
+    if os.environ.get("DEMO_PASSWORD"):
+        return os.environ["DEMO_PASSWORD"]
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    result = subprocess.run(
+        ["docker", "compose", "exec", "-T", "loans-service", "cat", "/run/demo-secrets/demo_password"],
+        cwd=root, capture_output=True, text=True,
+    )
+    if result.returncode != 0 or not result.stdout:
+        raise SystemExit("set DEMO_PASSWORD, or start the local stack (docker compose up) first")
+    return result.stdout
+
+
+PASSWORD = demo_password()
 SAMPLE = os.path.join(os.path.dirname(__file__), "..", "sample-docs", "cedar-ridge-financial-statement.pdf")
 # A fixed W3C trace context sent with document uploads, to follow a request into its job.
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
